@@ -3,3 +3,4 @@
 *.aab
 .gradle/
 local.properties
+/.logs

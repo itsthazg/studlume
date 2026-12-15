@@ -1,0 +1,420 @@
+//! The blocky R6-style avatar: model, physics body, movement and walk animation.
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+
+use crate::constants::*;
+
+pub struct PlayerPlugin;
+
+impl Plugin for PlayerPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, spawn_player).add_systems(
+            Update,
+            (
+                update_grounded,
+                player_movement,
+                update_facing,
+                animate_r6_limbs,
+            )
+                .chain(),
+        );
+    }
+}
+
+/// Root physics entity of the local player. Its origin is the center of the
+/// R6 collision box, half a character height above the feet.
+#[derive(Component, Debug)]
+pub struct Player;
+
+/// Visual root of the R6 model. Rotated on Y to face the movement direction
+/// without touching the physics body's rotation.
+#[derive(Component, Debug)]
+pub struct PlayerModel;
+
+/// A swinging R6 limb pivot (arms and legs).
+#[derive(Component, Debug)]
+pub struct PlayerLimb {
+    pub phase_offset: f32,
+}
+
+/// Tunable character controller values in meters and seconds.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct PlayerConfig {
+    pub walk_speed: f32,
+    pub jump_speed: f32,
+    pub jump_height: f32,
+}
+
+impl Default for PlayerConfig {
+    fn default() -> Self {
+        Self {
+            walk_speed: WALK_SPEED,
+            jump_speed: jump_speed(),
+            jump_height: JUMP_HEIGHT,
+        }
+    }
+}
+
+/// Whether the feet last touched walkable ground.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct Grounded(pub bool);
+
+/// Current health of the player, used by the HUD in Phase 4.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct Health {
+    pub current: f32,
+    pub max: f32,
+}
+
+impl Default for Health {
+    fn default() -> Self {
+        Self {
+            current: 100.0,
+            max: 100.0,
+        }
+    }
+}
+
+impl Health {
+    pub fn fraction(&self) -> f32 {
+        if self.max <= 0.0 {
+            0.0
+        } else {
+            (self.current / self.max).clamp(0.0, 1.0)
+        }
+    }
+
+    pub fn restore(&mut self) {
+        self.current = self.max;
+    }
+}
+
+/// Phase accumulator for the procedural R6 walk cycle.
+#[derive(Component, Debug, Default)]
+pub struct WalkAnimation {
+    pub phase: f32,
+    pub blend: f32,
+}
+
+/// Material colors of the classic Roblox "noob" R6 avatar.
+const HEAD_AND_ARM_COLOR: Color = Color::srgb(0.98, 0.82, 0.12);
+const TORSO_COLOR: Color = Color::srgb(0.05, 0.36, 0.78);
+const LEG_COLOR: Color = Color::srgb(0.16, 0.58, 0.16);
+const FACE_COLOR: Color = Color::srgb(0.05, 0.05, 0.06);
+
+/// Spawn the local player just above the origin.
+fn spawn_player(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let body_size = player_size();
+    let half_height = player_half_height();
+
+    let skin = materials.add(StandardMaterial {
+        base_color: HEAD_AND_ARM_COLOR,
+        perceptual_roughness: 0.72,
+        ..default()
+    });
+    let torso = materials.add(StandardMaterial {
+        base_color: TORSO_COLOR,
+        perceptual_roughness: 0.8,
+        ..default()
+    });
+    let legs = materials.add(StandardMaterial {
+        base_color: LEG_COLOR,
+        perceptual_roughness: 0.82,
+        ..default()
+    });
+    let face = materials.add(StandardMaterial {
+        base_color: FACE_COLOR,
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+
+    // R6 parts in studs, relative to the center of the 4 x 5 x 1 body.
+    let torso_size = studs3(2.0, 2.0, 1.0);
+    let head_size = studs3(1.25, 1.0, 1.0);
+    let limb_size = studs3(1.0, 2.0, 1.0);
+    let torso_mesh = meshes.add(Cuboid::new(torso_size.x, torso_size.y, torso_size.z));
+    let head_mesh = meshes.add(Cuboid::new(head_size.x, head_size.y, head_size.z));
+    let limb_mesh = meshes.add(Cuboid::new(limb_size.x, limb_size.y, limb_size.z));
+    let eye_mesh = meshes.add(Cuboid::new(studs(0.11), studs(0.16), studs(0.04)));
+    let mouth_mesh = meshes.add(Cuboid::new(studs(0.38), studs(0.08), studs(0.04)));
+
+    // Feet rest on the surface, so the center starts one half-height above it.
+    let spawn_translation = Vec3::new(0.0, half_height + studs(0.12), 0.0);
+
+    // Ground probe: slightly smaller than the body, cast half a stud down.
+    let ground_shape = Collider::cuboid(body_size.x * 0.9, body_size.y * 0.9, body_size.z * 0.9);
+    let ground_caster = ShapeCaster::new(ground_shape, Vec3::ZERO, Quat::IDENTITY, Dir3::NEG_Y)
+        .with_max_distance(studs(0.5));
+
+    commands
+        .spawn((
+            Name::new("Player"),
+            Player,
+            PlayerConfig::default(),
+            Health::default(),
+            Grounded(false),
+            WalkAnimation::default(),
+            RigidBody::Dynamic,
+            Collider::cuboid(body_size.x, body_size.y, body_size.z),
+            LockedAxes::ROTATION_LOCKED,
+            Friction::ZERO.with_combine_rule(CoefficientCombine::Min),
+            Restitution::ZERO.with_combine_rule(CoefficientCombine::Min),
+            ground_caster,
+            Transform::from_translation(spawn_translation),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Name::new("R6 Model"),
+                PlayerModel,
+                Transform::default(),
+                Visibility::default(),
+            ))
+            .with_children(|model| {
+                // Torso: centered half a stud above the body center.
+                model.spawn((
+                    Name::new("Torso"),
+                    Mesh3d(torso_mesh.clone()),
+                    MeshMaterial3d(torso.clone()),
+                    Transform::from_xyz(0.0, studs(0.5), 0.0),
+                ));
+
+                // Head: sits on top of the torso, top at +2.5 studs.
+                model.spawn((
+                    Name::new("Head"),
+                    Mesh3d(head_mesh.clone()),
+                    MeshMaterial3d(skin.clone()),
+                    Transform::from_xyz(0.0, studs(2.0), 0.0),
+                    children![
+                        (
+                            Name::new("Left Eye"),
+                            Mesh3d(eye_mesh.clone()),
+                            MeshMaterial3d(face.clone()),
+                            Transform::from_xyz(-studs(0.24), studs(0.08), -studs(0.52)),
+                        ),
+                        (
+                            Name::new("Right Eye"),
+                            Mesh3d(eye_mesh.clone()),
+                            MeshMaterial3d(face.clone()),
+                            Transform::from_xyz(studs(0.24), studs(0.08), -studs(0.52)),
+                        ),
+                        (
+                            Name::new("Mouth"),
+                            Mesh3d(mouth_mesh.clone()),
+                            MeshMaterial3d(face.clone()),
+                            Transform::from_xyz(0.0, -studs(0.2), -studs(0.52)),
+                        ),
+                    ],
+                ));
+
+                // Arms pivot at the shoulders (top of torso) and hang down.
+                for (name, x, phase_offset) in [
+                    ("Left Arm", -1.5, 0.0_f32),
+                    ("Right Arm", 1.5, std::f32::consts::PI),
+                ] {
+                    model.spawn((
+                        Name::new(name),
+                        PlayerLimb { phase_offset },
+                        Transform::from_xyz(studs(x), studs(1.5), 0.0),
+                        children![(
+                            Name::new("Arm Mesh"),
+                            Mesh3d(limb_mesh.clone()),
+                            MeshMaterial3d(skin.clone()),
+                            Transform::from_xyz(0.0, -studs(1.0), 0.0),
+                        )],
+                    ));
+                }
+
+                // Legs pivot at the hips (bottom of torso) and hang down.
+                for (name, x, phase_offset) in [
+                    ("Left Leg", -0.5, std::f32::consts::PI),
+                    ("Right Leg", 0.5, 0.0_f32),
+                ] {
+                    model.spawn((
+                        Name::new(name),
+                        PlayerLimb { phase_offset },
+                        Transform::from_xyz(studs(x), -studs(0.5), 0.0),
+                        children![(
+                            Name::new("Leg Mesh"),
+                            Mesh3d(limb_mesh.clone()),
+                            MeshMaterial3d(legs.clone()),
+                            Transform::from_xyz(0.0, -studs(1.0), 0.0),
+                        )],
+                    ));
+                }
+            });
+        });
+}
+
+/// Refresh [`Grounded`] from the downward shape cast results.
+fn update_grounded(mut players: Query<(&ShapeHits, &LinearVelocity, &mut Grounded), With<Player>>) {
+    for (hits, velocity, mut grounded) in &mut players {
+        let on_floor = velocity.0.y <= 0.5
+            && hits
+                .iter()
+                .any(|hit| hit.normal1.y > 0.65 && hit.distance <= studs(0.6));
+        grounded.0 = on_floor;
+    }
+}
+
+/// Phase 1 movement: keyboard WASD/arrows and Space while the camera is fixed.
+fn player_movement(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    camera: Query<&Transform, With<Camera3d>>,
+    mut players: Query<
+        (&PlayerConfig, &mut LinearVelocity, &mut Grounded),
+        (With<Player>, Without<Camera3d>),
+    >,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+
+    let yaw = camera
+        .single()
+        .map(|transform| transform.rotation.to_euler(EulerRot::YXZ).0)
+        .unwrap_or(0.0);
+
+    let mut axis = Vec2::ZERO;
+    if keys.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
+        axis.y += 1.0;
+    }
+    if keys.any_pressed([KeyCode::KeyS, KeyCode::ArrowDown]) {
+        axis.y -= 1.0;
+    }
+    if keys.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
+        axis.x += 1.0;
+    }
+    if keys.any_pressed([KeyCode::KeyA, KeyCode::ArrowLeft]) {
+        axis.x -= 1.0;
+    }
+    let axis = axis.clamp_length_max(1.0);
+
+    let rotation = Quat::from_rotation_y(yaw);
+    let wish_direction = rotation * Vec3::new(axis.x, 0.0, -axis.y);
+    let jump_pressed = keys.just_pressed(KeyCode::Space);
+
+    for (config, mut velocity, mut grounded) in &mut players {
+        let current_horizontal = Vec3::new(velocity.0.x, 0.0, velocity.0.z);
+        let target_horizontal = wish_direction * config.walk_speed;
+        let rate = if axis.length_squared() > 0.0 {
+            if grounded.0 { 65.0 } else { 18.0 }
+        } else if grounded.0 {
+            75.0
+        } else {
+            6.0
+        };
+        let new_horizontal = approach(current_horizontal, target_horizontal, rate * dt);
+        velocity.0.x = new_horizontal.x;
+        velocity.0.z = new_horizontal.z;
+
+        if grounded.0 && jump_pressed {
+            velocity.0.y = config.jump_speed;
+            grounded.0 = false;
+        }
+    }
+}
+
+/// Smoothly rotate the visual model toward the horizontal velocity.
+fn update_facing(
+    time: Res<Time>,
+    players: Query<&LinearVelocity, (With<Player>, Without<PlayerModel>)>,
+    mut models: Query<&mut Transform, With<PlayerModel>>,
+) {
+    let Ok(velocity) = players.single() else {
+        return;
+    };
+    let Ok(mut model) = models.single_mut() else {
+        return;
+    };
+
+    let horizontal = Vec3::new(velocity.0.x, 0.0, velocity.0.z);
+    if horizontal.length_squared() < 0.08 {
+        return;
+    }
+
+    let target_yaw = (-horizontal.x).atan2(-horizontal.z);
+    let (current_yaw, _, _) = model.rotation.to_euler(EulerRot::YXZ);
+    let delta = shortest_angle_delta(current_yaw, target_yaw);
+    let blend = 1.0 - (-14.0 * time.delta_secs()).exp();
+    model.rotation = Quat::from_rotation_y(current_yaw + delta * blend);
+}
+
+/// Swing arms and legs in opposite phases while walking on the ground.
+fn animate_r6_limbs(
+    time: Res<Time>,
+    mut player: Query<(&LinearVelocity, &Grounded, &mut WalkAnimation), With<Player>>,
+    mut limbs: Query<(&PlayerLimb, &mut Transform)>,
+) {
+    let Ok((velocity, grounded, mut animation)) = player.single_mut() else {
+        return;
+    };
+
+    let dt = time.delta_secs();
+    let speed = Vec2::new(velocity.0.x, velocity.0.z).length();
+    let speed_ratio = (speed / WALK_SPEED).clamp(0.0, 1.0);
+    let walking = grounded.0 && speed_ratio > 0.05;
+
+    let target_blend = if walking { 1.0 } else { 0.0 };
+    animation.blend = approach_scalar(animation.blend, target_blend, dt * 8.0);
+    if walking {
+        // About three full strides per second at full walk speed.
+        animation.phase = (animation.phase + dt * speed * 4.2).rem_euclid(std::f32::consts::TAU);
+    }
+
+    let swing_amplitude = 0.75 * speed_ratio.max(0.35);
+    for (limb, mut transform) in &mut limbs {
+        let angle = (animation.phase + limb.phase_offset).sin() * swing_amplitude * animation.blend;
+        transform.rotation = Quat::from_rotation_x(angle);
+    }
+}
+
+fn approach(current: Vec3, target: Vec3, max_delta: f32) -> Vec3 {
+    let delta = target - current;
+    let distance = delta.length();
+    if distance <= max_delta || distance <= f32::EPSILON {
+        target
+    } else {
+        current + delta * (max_delta / distance)
+    }
+}
+
+fn approach_scalar(current: f32, target: f32, max_delta: f32) -> f32 {
+    if current < target {
+        (current + max_delta).min(target)
+    } else {
+        (current - max_delta).max(target)
+    }
+}
+
+fn shortest_angle_delta(from: f32, to: f32) -> f32 {
+    (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approach_moves_at_most_max_delta() {
+        let start = Vec3::ZERO;
+        let target = Vec3::new(10.0, 0.0, 0.0);
+        let moved = approach(start, target, 3.0);
+        assert!((moved.x - 3.0).abs() < 1e-5);
+        let arrived = approach(moved, target, 50.0);
+        assert_eq!(arrived, target);
+    }
+
+    #[test]
+    fn shortest_angle_wraps_across_pi() {
+        let delta = shortest_angle_delta(3.0, -3.0);
+        assert!(delta > 0.0);
+        assert!((delta - (std::f32::consts::TAU - 6.0)).abs() < 1e-4);
+    }
+}
