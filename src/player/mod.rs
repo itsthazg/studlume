@@ -14,17 +14,76 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_player).add_systems(
-            Update,
-            (
-                update_grounded,
-                player_movement,
-                update_facing,
-                animate_r6_limbs,
-            )
-                .chain()
-                .in_set(GameSet::Movement),
-        );
+        app.init_resource::<RespawnPoint>()
+            .add_message::<RespawnPlayer>()
+            .add_systems(Startup, spawn_player)
+            .add_systems(
+                Update,
+                (
+                    respawn_player,
+                    update_grounded,
+                    player_movement,
+                    update_facing,
+                    animate_r6_limbs,
+                )
+                    .chain()
+                    .in_set(GameSet::Movement),
+            );
+    }
+}
+
+/// World position (physics origin, i.e. body center) where the player appears
+/// for a fresh spawn: directly above the origin with the feet one tenth of a
+/// stud above the floor.
+pub fn player_spawn_position() -> Vec3 {
+    Vec3::new(0.0, player_half_height() + studs(0.12), 0.0)
+}
+
+/// Where the player respawns after a reset, falling into the void or
+/// finishing a template. Templates update this when a checkpoint is reached.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct RespawnPoint(pub Vec3);
+
+impl Default for RespawnPoint {
+    fn default() -> Self {
+        Self(player_spawn_position())
+    }
+}
+
+/// Message requesting a full character reset: teleport to [`RespawnPoint`],
+/// clear velocity and restore health.
+#[derive(Message, Debug, Clone, Copy, Default)]
+pub struct RespawnPlayer;
+
+/// Teleport the player back to the current respawn point when requested.
+fn respawn_player(
+    mut requests: MessageReader<RespawnPlayer>,
+    respawn_point: Res<RespawnPoint>,
+    mut players: Query<
+        (
+            &mut Position,
+            &mut Transform,
+            &mut LinearVelocity,
+            &mut Grounded,
+            &mut Health,
+            &mut WalkAnimation,
+        ),
+        With<Player>,
+    >,
+) {
+    if requests.read().next().is_none() {
+        return;
+    }
+
+    for (mut position, mut transform, mut velocity, mut grounded, mut health, mut animation) in
+        &mut players
+    {
+        position.0 = respawn_point.0;
+        transform.translation = respawn_point.0;
+        velocity.0 = Vec3::ZERO;
+        grounded.0 = false;
+        health.restore();
+        animation.blend = 0.0;
     }
 }
 
@@ -116,7 +175,6 @@ fn spawn_player(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let body_size = player_size();
-    let half_height = player_half_height();
 
     let skin = materials.add(StandardMaterial {
         base_color: HEAD_AND_ARM_COLOR,
@@ -150,7 +208,7 @@ fn spawn_player(
     let mouth_mesh = meshes.add(Cuboid::new(studs(0.38), studs(0.08), studs(0.04)));
 
     // Feet rest on the surface, so the center starts one half-height above it.
-    let spawn_translation = Vec3::new(0.0, half_height + studs(0.12), 0.0);
+    let spawn_translation = player_spawn_position();
 
     // Ground probe: slightly smaller than the body, cast half a stud down.
     let ground_shape = Collider::cuboid(body_size.x * 0.9, body_size.y * 0.9, body_size.z * 0.9);
@@ -427,5 +485,26 @@ mod tests {
         assert!(forward.distance(Vec3::X) < 1e-5);
         let right = camera_relative_wish(yaw, Vec2::new(1.0, 0.0));
         assert!(right.distance(Vec3::Z) < 1e-5);
+    }
+
+    #[test]
+    fn default_respawn_point_matches_spawn_position() {
+        let point = RespawnPoint::default();
+        assert_eq!(point.0, player_spawn_position());
+        // Feet (center minus half height) start slightly above the floor.
+        let feet = point.0.y - player_half_height();
+        assert!(feet > 0.0 && feet < studs(0.2));
+    }
+
+    #[test]
+    fn health_fraction_and_restore() {
+        let mut health = Health::default();
+        assert_eq!(health.fraction(), 1.0);
+        health.current = 35.0;
+        assert!((health.fraction() - 0.35).abs() < 1e-5);
+        health.restore();
+        assert_eq!(health.current, health.max);
+        health.current = -10.0;
+        assert_eq!(health.fraction(), 0.0);
     }
 }

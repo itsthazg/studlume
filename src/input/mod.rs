@@ -13,7 +13,7 @@ use bevy::{
     window::PrimaryWindow,
 };
 
-use crate::GameSet;
+use crate::{AppState, GameSet};
 
 /// Player intent for the current frame, produced by [`InputPlugin`].
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -48,8 +48,25 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerInput>()
             .init_resource::<touch::TouchControls>()
-            .add_systems(Update, gather_input.in_set(GameSet::Input));
+            .init_resource::<touch::TouchBlockedZones>()
+            .add_systems(
+                Update,
+                gather_input
+                    .in_set(GameSet::Input)
+                    .run_if(in_state(AppState::Playing)),
+            )
+            .add_systems(OnEnter(AppState::Paused), clear_input_on_pause);
     }
+}
+
+/// Drop any held movement/look state when the pause menu opens, so gameplay
+/// does not resume with stale input.
+fn clear_input_on_pause(
+    mut input: ResMut<PlayerInput>,
+    mut controls: ResMut<touch::TouchControls>,
+) {
+    input.reset();
+    controls.clear_touches();
 }
 
 /// Number of "scroll pixels" in one line of mouse wheel scrolling.
@@ -65,6 +82,7 @@ fn gather_input(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut input: ResMut<PlayerInput>,
     mut controls: ResMut<touch::TouchControls>,
+    blocked: Res<touch::TouchBlockedZones>,
 ) {
     let mut next = PlayerInput::default();
 
@@ -87,7 +105,7 @@ fn gather_input(
 
     // --- Touch: joystick, look drag, jump button, pinch zoom. ---
     if let Ok(window) = windows.single() {
-        touch::apply_touch_input(&touches, window, &mut controls);
+        touch::apply_touch_input(&touches, window, &mut controls, &blocked);
     }
 
     // Joystick contribution (keyboard and joystick can be combined safely).

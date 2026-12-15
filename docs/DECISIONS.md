@@ -88,6 +88,45 @@ Important engineering decisions for `blocky-template`.
   sky), Medium (1024, 2, 60 m, bloom, MSAA off, 32 px), High (2048, 4, 100 m,
   bloom, MSAA 4x, 64 px). Default is Medium.
 
+## UI, pause and state
+
+- `AppState { Playing, Paused }` (default `Playing`) lives in `lib.rs`.
+  - Esc toggles between the two states; the HUD top-left menu button opens the
+    pause menu on touch devices.
+  - Entering `Paused` pauses `Time<Virtual>` (physics, movement, animation,
+    camera smoothing and the day/night cycle all stop), clears touch roles and
+    resets `PlayerInput`. Leaving `Paused` unpauses virtual time.
+  - `gather_input` only runs while `Playing`; UI systems read real time where
+    needed (sky refresh timer) and virtual time for gameplay.
+- HUD is spawned `OnEnter(Playing)` and despawned `OnExit(Playing)` via
+  `DespawnOnExit(Playing)`; pause menu is spawned `OnEnter(Paused)` and
+  despawned `OnExit(Paused)` via `DespawnOnExit(Paused)`.
+- HUD layout (logical pixels): 46 px top bar (menu button, title, clock chip),
+  chat box top-left below the bar (5-line rolling `ChatLog`), player list
+  top-right ("PLAYERS - 1", "You"), health bar and 4-slot hotbar centered at
+  the bottom (hotbar bottom margin 14 px, slots 56 px with 6 px gaps, width
+  242 px).
+- Hotbar selection: `HotbarSelection` resource; keys 1-4 (top row or numpad)
+  or tapping a slot selects it. Selected slot carries `ButtonSelected`.
+- Buttons use the headless `bevy::ui_widgets::Button` + `ActivateOnPress`,
+  picking's `Hovered`, and the widget's `Pressed` component. A single
+  `style_buttons` system applies per-button `ButtonColors` when hover/pressed/
+  selected state changes (including `RemovedComponents` for unpress/unselect).
+  `Activate` observers update state/resources: Resume, Reset Character
+  (teleports to `RespawnPoint`, restores health, resumes), Leave
+  (`AppExit::Success`), Cycle Quality, Cycle Time (6, 12, 17.5, 22 h),
+  Toggle Day/Night Cycle.
+- Touch taps that start inside the top bar or inside `TouchBlockedZones`
+  (populated by the HUD with the hotbar rectangle, expanded by 6 px) are
+  ignored by the camera/joystick/jump/pinch logic, so tapping HUD buttons never
+  moves the character or turns the camera.
+- Touch overlay (joystick base/knob + JUMP) is non-interactive
+  (`Pickable::IGNORE`, global z 10), hidden while paused, and hidden on
+  desktop until the first touch.
+- Respawn: `RespawnPlayer` message + `RespawnPoint` resource (defaults to the
+  origin spawn position). Templates will move the respawn point when
+  checkpoints are reached.
+
 ## Android
 
 - `crate-type = ["lib", "cdylib"]`; `src/lib.rs` exposes `#[bevy_main] pub fn

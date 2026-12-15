@@ -6,8 +6,8 @@
 //! - [`player`]: R6 avatar, physics body and movement
 //! - [`camera`]: third-person orbit camera
 //! - [`input`]: touch and keyboard/mouse input
-//! - [`lighting`]: sun, sky, fog and day/night cycle (Phase 3)
-//! - [`ui`]: touch overlay, Roblox-style HUD and pause menu
+//! - [`lighting`]: sun, sky, fog, bloom and day/night cycle
+//! - [`ui`]: Roblox-style HUD, pause menu and touch overlay
 //! - [`templates`]: template registry and world builders
 
 pub mod camera;
@@ -68,6 +68,7 @@ pub fn main() {
             ..default()
         }))
         .insert_resource(winit_settings)
+        .init_state::<AppState>()
         .insert_resource(ClearColor(Color::srgb(0.42, 0.62, 0.88)))
         .add_plugins(PhysicsPlugins::default())
         .insert_resource(Gravity(Vec3::NEG_Y * GRAVITY))

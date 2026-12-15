@@ -1,0 +1,673 @@
+//! In-game HUD: top bar (menu button, title, clock chip), chat box, player
+//! list, health bar and 4-slot hotbar.
+//!
+//! Everything is spawned when entering [`AppState::Playing`] and despawned
+//! when leaving it (`DespawnOnExit`), so the pause menu owns the screen while
+//! paused.
+
+use bevy::{
+    picking::{hover::Hovered, Pickable},
+    prelude::*,
+    ui_widgets::{ActivateOnPress, Button},
+    window::PrimaryWindow,
+};
+
+use crate::{
+    AppState,
+    input::touch::TouchBlockedZones,
+    lighting::Lighting,
+    player::{Health, Player},
+};
+
+use super::{
+    ButtonColors, ButtonSelected, CHAT_HISTORY, ChatLog, COLOR_BORDER_SUBTLE, COLOR_PANEL,
+    COLOR_PANEL_HEADER, COLOR_TEXT, COLOR_TEXT_DIM, HOTBAR_ITEMS, HotbarSelection, PauseAction,
+    TOP_BAR_HEIGHT, chat_author_color, text_node, text_shadow,
+};
+
+/// Hotbar slot size in logical pixels.
+pub const HOTBAR_SLOT_SIZE: f32 = 56.0;
+/// Gap between hotbar slots in logical pixels.
+pub const HOTBAR_GAP: f32 = 6.0;
+/// Margin between the hotbar and the bottom edge of the window.
+pub const HOTBAR_BOTTOM_MARGIN: f32 = 14.0;
+/// Total hotbar width (4 slots, 3 gaps).
+pub const HOTBAR_WIDTH: f32 = 4.0 * HOTBAR_SLOT_SIZE + 3.0 * HOTBAR_GAP;
+
+/// Root marker of the in-game HUD.
+#[derive(Component, Debug)]
+pub struct HudRoot;
+
+#[derive(Component, Debug)]
+pub struct TopBarTitle;
+
+#[derive(Component, Debug)]
+pub struct TopBarClock;
+
+/// Chat display slot (0 = top/oldest visible line).
+#[derive(Component, Debug)]
+pub struct ChatLineIndex(pub usize);
+
+/// Marker for the message span child of a chat line.
+#[derive(Component, Debug)]
+pub struct ChatLineMessage;
+
+#[derive(Component, Debug)]
+pub struct HealthBarFill;
+
+#[derive(Component, Debug)]
+pub struct HealthValueText;
+
+/// Hotbar slot button (0-based index).
+#[derive(Component, Debug)]
+pub struct HotbarSlot(pub usize);
+
+/// Spawn the full HUD when gameplay starts.
+pub fn spawn_hud(mut commands: Commands) {
+    commands.spawn((
+        Name::new("HUD"),
+        HudRoot,
+        DespawnOnExit(AppState::Playing),
+        GlobalZIndex(20),
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+    ))
+    .with_children(|root| {
+        root.spawn(top_bar());
+        root.spawn(chat_box());
+        root.spawn(player_list());
+        root.spawn(bottom_center());
+    });
+}
+
+fn hamburger_bar() -> impl Bundle {
+    (
+        Pickable::IGNORE,
+        Node {
+            width: px(16),
+            height: px(2),
+            border_radius: BorderRadius::all(px(1)),
+            ..default()
+        },
+        BackgroundColor(COLOR_TEXT),
+    )
+}
+
+fn menu_button() -> impl Bundle {
+    let colors = ButtonColors::simple(
+        Color::srgba(1.0, 1.0, 1.0, 0.10),
+        Color::srgba(1.0, 1.0, 1.0, 0.22),
+        Color::srgba(1.0, 1.0, 1.0, 0.30),
+        Color::srgba(1.0, 1.0, 1.0, 0.16),
+        Color::srgba(1.0, 1.0, 1.0, 0.38),
+        Color::srgba(1.0, 1.0, 1.0, 0.50),
+    );
+    (
+        Name::new("Menu Button"),
+        Button,
+        ActivateOnPress,
+        Hovered::default(),
+        PauseAction::OpenMenu,
+        colors,
+        Node {
+            width: px(34),
+            height: px(34),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            row_gap: px(4),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(10)),
+            ..default()
+        },
+        BackgroundColor(colors.normal),
+        BorderColor::all(colors.border_normal),
+        children![hamburger_bar(), hamburger_bar(), hamburger_bar()],
+    )
+}
+
+fn top_bar() -> impl Bundle {
+    (
+        Name::new("Top Bar"),
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            width: percent(100),
+            height: px(TOP_BAR_HEIGHT),
+            padding: UiRect::axes(px(8), px(0)),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            column_gap: px(8),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.80)),
+        children![
+            (
+                Name::new("Top Bar Left"),
+                Pickable::IGNORE,
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    ..default()
+                },
+                children![
+                    menu_button(),
+                    (
+                        TopBarTitle,
+                        text_node("Blocky Template", 17.0, COLOR_TEXT),
+                        text_shadow(),
+                    ),
+                ],
+            ),
+            (
+                Name::new("Top Bar Clock Chip"),
+                Pickable::IGNORE,
+                Node {
+                    padding: UiRect::axes(px(10), px(4)),
+                    border_radius: BorderRadius::all(px(8)),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.08)),
+                children![(TopBarClock, text_node("14:00", 13.0, COLOR_TEXT_DIM))],
+            ),
+        ],
+    )
+}
+
+fn chat_line_slot(index: usize) -> impl Bundle {
+    (
+        ChatLineIndex(index),
+        text_node("", 12.0, COLOR_TEXT),
+        text_shadow(),
+        children![(
+            ChatLineMessage,
+            ChatLineIndex(index),
+            TextSpan::new(""),
+            TextFont {
+                font_size: FontSize::Px(12.0),
+                ..default()
+            },
+            TextColor(COLOR_TEXT),
+            Pickable::IGNORE,
+        )],
+    )
+}
+
+fn chat_box() -> impl Bundle {
+    (
+        Name::new("Chat Box"),
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(10),
+            top: px(TOP_BAR_HEIGHT + 8.0),
+            width: px(286),
+            max_width: percent(58),
+            padding: UiRect::axes(px(10), px(8)),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(3),
+            border_radius: BorderRadius::all(px(10)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.04, 0.05, 0.09, 0.44)),
+        children![
+            (
+                Pickable::IGNORE,
+                text_node("CHAT", 10.0, Color::srgba(0.86, 0.89, 0.96, 0.55)),
+            ),
+            chat_line_slot(0),
+            chat_line_slot(1),
+            chat_line_slot(2),
+            chat_line_slot(3),
+            chat_line_slot(4),
+        ],
+    )
+}
+
+fn player_list() -> impl Bundle {
+    (
+        Name::new("Player List"),
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            right: px(10),
+            top: px(TOP_BAR_HEIGHT + 8.0),
+            width: px(164),
+            flex_direction: FlexDirection::Column,
+            border_radius: BorderRadius::all(px(10)),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.04, 0.05, 0.09, 0.46)),
+        children![
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: percent(100),
+                    padding: UiRect::axes(px(10), px(5)),
+                    ..default()
+                },
+                BackgroundColor(COLOR_PANEL_HEADER),
+                children![(
+                    text_node("PLAYERS  -  1", 10.0, Color::srgba(0.86, 0.89, 0.96, 0.6)),
+                )],
+            ),
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: percent(100),
+                    padding: UiRect::axes(px(10), px(7)),
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    ..default()
+                },
+                children![
+                    (
+                        Pickable::IGNORE,
+                        Node {
+                            width: px(22),
+                            height: px(22),
+                            border_radius: BorderRadius::all(px(6)),
+                            border: UiRect::all(px(1)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.97, 0.82, 0.16)),
+                        BorderColor::all(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+                    ),
+                    text_node("You", 13.0, COLOR_TEXT),
+                    (
+                        Pickable::IGNORE,
+                        Node {
+                            flex_grow: 1.0,
+                            ..default()
+                        },
+                    ),
+                    (
+                        Pickable::IGNORE,
+                        Node {
+                            width: px(8),
+                            height: px(8),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.32, 0.86, 0.45)),
+                    ),
+                ],
+            ),
+        ],
+    )
+}
+
+fn bottom_center() -> impl Bundle {
+    (
+        Name::new("Bottom Center HUD"),
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            bottom: px(0),
+            width: percent(100),
+            padding: UiRect::bottom(px(HOTBAR_BOTTOM_MARGIN)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(8),
+            ..default()
+        },
+        children![health_panel(), hotbar()],
+    )
+}
+
+/// Color of the health bar fill for a health fraction in `0..=1`.
+pub fn health_color(fraction: f32) -> Color {
+    let fraction = fraction.clamp(0.0, 1.0);
+    if fraction >= 0.5 {
+        Color::srgb(0.25, 0.82, 0.38)
+    } else if fraction >= 0.25 {
+        Color::srgb(0.96, 0.74, 0.22)
+    } else {
+        Color::srgb(0.93, 0.28, 0.26)
+    }
+}
+
+fn health_panel() -> impl Bundle {
+    (
+        Name::new("Health Bar"),
+        Pickable::IGNORE,
+        Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(8),
+            padding: UiRect::axes(px(10), px(5)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(10)),
+            ..default()
+        },
+        BackgroundColor(COLOR_PANEL),
+        BorderColor::all(COLOR_BORDER_SUBTLE),
+        children![
+            text_node("Health", 12.0, COLOR_TEXT_DIM),
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: px(170),
+                    height: px(12),
+                    border_radius: BorderRadius::all(px(6)),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+                children![(
+                    HealthBarFill,
+                    Pickable::IGNORE,
+                    Node {
+                        width: percent(100),
+                        height: percent(100),
+                        border_radius: BorderRadius::all(px(6)),
+                        ..default()
+                    },
+                    BackgroundColor(health_color(1.0)),
+                )],
+            ),
+            (HealthValueText, text_node("100 / 100", 12.0, COLOR_TEXT)),
+        ],
+    )
+}
+
+fn hotbar() -> impl Bundle {
+    (
+        Name::new("Hotbar"),
+        Pickable::IGNORE,
+        Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: px(HOTBAR_GAP),
+            ..default()
+        },
+        children![
+            hotbar_slot(0),
+            hotbar_slot(1),
+            hotbar_slot(2),
+            hotbar_slot(3),
+        ],
+    )
+}
+
+fn hotbar_slot(index: usize) -> impl Bundle {
+    let item = &HOTBAR_ITEMS[index];
+    let colors = ButtonColors::selectable(
+        Color::srgba(0.07, 0.08, 0.12, 0.74),
+        Color::srgba(0.16, 0.18, 0.25, 0.88),
+        Color::srgba(0.22, 0.25, 0.34, 0.92),
+        Color::srgba(0.15, 0.22, 0.38, 0.92),
+        Color::srgba(1.0, 1.0, 1.0, 0.16),
+        Color::srgba(1.0, 1.0, 1.0, 0.42),
+        Color::srgba(1.0, 1.0, 1.0, 0.58),
+        Color::srgb(0.96, 0.98, 1.0),
+    );
+
+    (
+        Name::new(format!("Hotbar Slot {}", index + 1)),
+        Button,
+        ActivateOnPress,
+        Hovered::default(),
+        HotbarSlot(index),
+        colors,
+        Node {
+            width: px(HOTBAR_SLOT_SIZE),
+            height: px(HOTBAR_SLOT_SIZE),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            row_gap: px(4),
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(px(10)),
+            ..default()
+        },
+        BackgroundColor(colors.normal),
+        BorderColor::all(colors.border_normal),
+        children![
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: px(22),
+                    height: px(22),
+                    border_radius: BorderRadius::all(px(5)),
+                    ..default()
+                },
+                BackgroundColor(item.color),
+            ),
+            (
+                Pickable::IGNORE,
+                text_node(item.name, 10.0, COLOR_TEXT_DIM),
+            ),
+            (
+                Pickable::IGNORE,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(5),
+                    top: px(2),
+                    ..default()
+                },
+                children![(text_node(format!("{}", index + 1), 10.0, COLOR_TEXT_DIM))],
+            ),
+        ],
+    )
+}
+
+/// Number keys 1-4 select hotbar slots.
+pub fn hotbar_keys(keys: Res<ButtonInput<KeyCode>>, mut selection: ResMut<HotbarSelection>) {
+    let chosen = if keys.just_pressed(KeyCode::Digit1) || keys.just_pressed(KeyCode::Numpad1) {
+        Some(0)
+    } else if keys.just_pressed(KeyCode::Digit2) || keys.just_pressed(KeyCode::Numpad2) {
+        Some(1)
+    } else if keys.just_pressed(KeyCode::Digit3) || keys.just_pressed(KeyCode::Numpad3) {
+        Some(2)
+    } else if keys.just_pressed(KeyCode::Digit4) || keys.just_pressed(KeyCode::Numpad4) {
+        Some(3)
+    } else {
+        None
+    };
+    if let Some(index) = chosen
+        && selection.0 != index
+    {
+        selection.select(index);
+    }
+}
+
+/// Keep the `ButtonSelected` marker on the slot matching [`HotbarSelection`].
+pub fn sync_hotbar_selection(
+    selection: Res<HotbarSelection>,
+    mut commands: Commands,
+    slots: Query<(Entity, &HotbarSlot, Has<ButtonSelected>)>,
+) {
+    for (entity, slot, is_selected) in &slots {
+        let should_select = slot.0 == selection.0;
+        if should_select && !is_selected {
+            commands.entity(entity).insert(ButtonSelected);
+        } else if !should_select && is_selected {
+            commands.entity(entity).remove::<ButtonSelected>();
+        }
+    }
+}
+
+/// Mirror the lighting clock into the top bar chip.
+pub fn update_top_bar_clock(
+    lighting: Res<Lighting>,
+    mut clocks: Query<&mut Text, With<TopBarClock>>,
+) {
+    let label = lighting.clock_label();
+    for mut clock in &mut clocks {
+        if clock.0 != label {
+            clock.0 = label.clone();
+        }
+    }
+}
+
+/// Mirror the player's [`Health`] into the health bar and its numeric label.
+pub fn update_health_bar(
+    players: Query<&Health, With<Player>>,
+    mut fills: Query<(&mut Node, &mut BackgroundColor), With<HealthBarFill>>,
+    mut values: Query<&mut Text, With<HealthValueText>>,
+) {
+    let Ok(health) = players.single() else {
+        return;
+    };
+    let fraction = health.fraction();
+
+    if let Ok((mut node, mut background)) = fills.single_mut() {
+        let width = percent(fraction * 100.0);
+        if node.width != width {
+            node.width = width;
+        }
+        let color = health_color(fraction);
+        if background.0 != color {
+            background.0 = color;
+        }
+    }
+
+    if let Ok(mut value) = values.single_mut() {
+        let label = format!(
+            "{:.0} / {:.0}",
+            health.current.clamp(0.0, health.max).ceil(),
+            health.max
+        );
+        if value.0 != label {
+            value.0 = label;
+        }
+    }
+}
+
+/// Mirror the most recent [`ChatLog`] lines into the chat box slots.
+pub fn update_chat_display(
+    log: Res<ChatLog>,
+    mut authors: Query<
+        (&ChatLineIndex, &mut Text, &mut TextColor),
+        (With<ChatLineIndex>, Without<ChatLineMessage>),
+    >,
+    mut messages: Query<(&ChatLineIndex, &mut TextSpan), With<ChatLineMessage>>,
+) {
+    let visible = log.recent(CHAT_HISTORY);
+    let first_slot = CHAT_HISTORY.saturating_sub(visible.len());
+
+    for (slot, mut author_text, mut author_color) in &mut authors {
+        let line = slot
+            .0
+            .checked_sub(first_slot)
+            .and_then(|index| visible.get(index));
+        match line {
+            Some(line) => {
+                let label = format!("{}: ", line.author);
+                if author_text.0 != label {
+                    author_text.0 = label;
+                }
+                let color = chat_author_color(&line.author);
+                if author_color.0 != color {
+                    author_color.0 = color;
+                }
+            }
+            None => {
+                if !author_text.0.is_empty() {
+                    author_text.0.clear();
+                }
+            }
+        }
+    }
+
+    for (slot, mut message) in &mut messages {
+        let text = slot
+            .0
+            .checked_sub(first_slot)
+            .and_then(|index| visible.get(index))
+            .map(|line| line.text.as_str())
+            .unwrap_or("");
+        if message.0 != text {
+            message.0 = text.to_owned();
+        }
+    }
+}
+
+/// Screen-space rectangle (logical pixels) covered by the hotbar, expanded by
+/// a small finger-friendly margin.
+pub fn hotbar_screen_rect(window_size: Vec2) -> Rect {
+    let left = (window_size.x - HOTBAR_WIDTH) * 0.5;
+    let top = window_size.y - HOTBAR_BOTTOM_MARGIN - HOTBAR_SLOT_SIZE;
+    let margin = 6.0;
+    Rect::new(
+        (left - margin).max(0.0),
+        (top - margin).max(0.0),
+        (left + HOTBAR_WIDTH + margin).min(window_size.x),
+        (top + HOTBAR_SLOT_SIZE + margin).min(window_size.y),
+    )
+}
+
+/// Keep the touch-blocking zones in sync with the window size so taps on the
+/// hotbar never steer or rotate the camera.
+pub fn update_touch_zones(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut zones: ResMut<TouchBlockedZones>,
+) {
+    let rects = match windows.single() {
+        Ok(window) => vec![hotbar_screen_rect(Vec2::new(
+            window.width(),
+            window.height(),
+        ))],
+        Err(_) => Vec::new(),
+    };
+    if zones.rects != rects {
+        zones.set(rects);
+    }
+}
+
+/// Update the HUD title text (used when switching templates).
+pub fn set_top_bar_title(title: &mut Text, name: &str) {
+    if title.0 != name {
+        title.0 = name.to_owned();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::HOTBAR_SLOT_COUNT;
+
+    #[test]
+    fn hotbar_geometry_matches_slot_count() {
+        assert_eq!(HOTBAR_SLOT_COUNT, 4);
+        assert_eq!(HOTBAR_WIDTH, 242.0);
+        assert_eq!(HOTBAR_SLOT_SIZE, 56.0);
+    }
+
+    #[test]
+    fn hotbar_rect_is_centered_at_bottom() {
+        let size = Vec2::new(393.0, 873.0);
+        let rect = hotbar_screen_rect(size);
+        let center_x = (rect.min.x + rect.max.x) * 0.5;
+        assert!((center_x - size.x * 0.5).abs() < 1e-3);
+        assert!(rect.contains(Vec2::new(196.5, 873.0 - 14.0 - 28.0)));
+        // Well above the hotbar is not blocked.
+        assert!(!rect.contains(Vec2::new(196.5, 400.0)));
+        // Clamped to the window on a tiny window.
+        let tiny = hotbar_screen_rect(Vec2::new(100.0, 60.0));
+        assert!(tiny.min.x >= 0.0 && tiny.min.y >= 0.0);
+        assert!(tiny.max.x <= 100.0 && tiny.max.y <= 60.0);
+    }
+
+    #[test]
+    fn health_colors_change_with_fraction() {
+        assert_eq!(health_color(1.0), health_color(0.6));
+        assert_ne!(health_color(1.0), health_color(0.4));
+        assert_ne!(health_color(0.4), health_color(0.1));
+        assert_eq!(health_color(0.0), health_color(-1.0));
+        assert_eq!(health_color(2.0), health_color(1.0));
+    }
+}

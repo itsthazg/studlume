@@ -94,6 +94,27 @@ impl TouchLayout {
     }
 }
 
+/// Screen-space rectangles (logical pixels) owned by interactive HUD elements
+/// such as the hotbar. Touches that start inside them are ignored by the touch
+/// controls, so tapping a HUD button never steers the player or turns the
+/// camera.
+#[derive(Resource, Debug, Clone, Default, PartialEq)]
+pub struct TouchBlockedZones {
+    pub rects: Vec<Rect>,
+}
+
+impl TouchBlockedZones {
+    /// Replace all blocked rectangles.
+    pub fn set(&mut self, rects: Vec<Rect>) {
+        self.rects = rects;
+    }
+
+    /// Whether `point` (logical pixels) lies inside a blocked rectangle.
+    pub fn contains(&self, point: Vec2) -> bool {
+        self.rects.iter().any(|rect| rect.contains(point))
+    }
+}
+
 /// An active dynamic joystick touch.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct JoystickTouch {
@@ -208,7 +229,15 @@ impl TouchControls {
 /// Results are stored on `controls` (`joystick_axis`, `jump_pressed`,
 /// `look_delta`, `pinch_zoom_delta`); the caller merges them into
 /// [`super::PlayerInput`].
-pub fn apply_touch_input(touches: &Touches, window: &Window, controls: &mut TouchControls) {
+///
+/// Touches starting in the top bar area or inside `blocked` (interactive HUD
+/// zones) never become joystick, look, jump or pinch touches.
+pub fn apply_touch_input(
+    touches: &Touches,
+    window: &Window,
+    controls: &mut TouchControls,
+    blocked: &TouchBlockedZones,
+) {
     let layout = TouchLayout::from_window(window.width(), window.height());
     controls.layout = layout;
     controls.joystick_axis = Vec2::ZERO;
@@ -232,8 +261,9 @@ pub fn apply_touch_input(touches: &Touches, window: &Window, controls: &mut Touc
         let position = touch.position();
         controls.visible = true;
 
-        if position.y <= layout.top_bar_height {
-            // Reserved for the top bar UI; never a camera/steering touch.
+        if position.y <= layout.top_bar_height || blocked.contains(position) {
+            // Reserved for the top bar or an interactive HUD element; never a
+            // camera/steering touch.
             continue;
         }
 
@@ -378,6 +408,16 @@ mod tests {
         controls.release_touch(11);
         assert_eq!(controls.look_touch, Some(10));
         assert_eq!(controls.pinch_touch, None);
+    }
+
+    #[test]
+    fn blocked_zones_contain_only_inside_points() {
+        let mut zones = TouchBlockedZones::default();
+        assert!(!zones.contains(Vec2::new(10.0, 10.0)));
+        zones.set(vec![Rect::new(80.0, 600.0, 320.0, 670.0)]);
+        assert!(zones.contains(Vec2::new(200.0, 640.0)));
+        assert!(!zones.contains(Vec2::new(40.0, 640.0)));
+        assert!(!zones.contains(Vec2::new(200.0, 580.0)));
     }
 
     #[test]
