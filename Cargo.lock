@@ -2152,7 +2152,7 @@ dependencies = [
 
 [[package]]
 name = "blocky-template"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "avian3d",
  "bevy",
