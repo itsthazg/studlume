@@ -1,9 +1,14 @@
 //! The blocky R6-style avatar: model, physics body, movement and walk animation.
 
 use avian3d::prelude::*;
-use bevy::prelude::*;
+use bevy::{prelude::*, time::Virtual};
 
-use crate::constants::*;
+use crate::{
+    GameSet,
+    camera::{MainCamera, OrbitCamera},
+    constants::*,
+    input::PlayerInput,
+};
 
 pub struct PlayerPlugin;
 
@@ -17,7 +22,8 @@ impl Plugin for PlayerPlugin {
                 update_facing,
                 animate_r6_limbs,
             )
-                .chain(),
+                .chain()
+                .in_set(GameSet::Movement),
         );
     }
 }
@@ -261,14 +267,21 @@ fn update_grounded(mut players: Query<(&ShapeHits, &LinearVelocity, &mut Grounde
     }
 }
 
-/// Phase 1 movement: keyboard WASD/arrows and Space while the camera is fixed.
+/// Convert a camera-relative movement axis (x = right, y = forward) into a
+/// world-space horizontal direction using the camera yaw.
+fn camera_relative_wish(yaw: f32, axis: Vec2) -> Vec3 {
+    Quat::from_rotation_y(yaw) * Vec3::new(axis.x, 0.0, -axis.y)
+}
+
+/// Robot-style character controller: camera-relative walk with snappy
+/// acceleration/deceleration and edge-triggered jumping.
 fn player_movement(
-    time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    camera: Query<&Transform, With<Camera3d>>,
+    time: Res<Time<Virtual>>,
+    input: Res<PlayerInput>,
+    camera: Query<&OrbitCamera, With<MainCamera>>,
     mut players: Query<
         (&PlayerConfig, &mut LinearVelocity, &mut Grounded),
-        (With<Player>, Without<Camera3d>),
+        (With<Player>, Without<MainCamera>),
     >,
 ) {
     let dt = time.delta_secs();
@@ -276,29 +289,10 @@ fn player_movement(
         return;
     }
 
-    let yaw = camera
-        .single()
-        .map(|transform| transform.rotation.to_euler(EulerRot::YXZ).0)
-        .unwrap_or(0.0);
-
-    let mut axis = Vec2::ZERO;
-    if keys.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
-        axis.y += 1.0;
-    }
-    if keys.any_pressed([KeyCode::KeyS, KeyCode::ArrowDown]) {
-        axis.y -= 1.0;
-    }
-    if keys.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
-        axis.x += 1.0;
-    }
-    if keys.any_pressed([KeyCode::KeyA, KeyCode::ArrowLeft]) {
-        axis.x -= 1.0;
-    }
-    let axis = axis.clamp_length_max(1.0);
-
-    let rotation = Quat::from_rotation_y(yaw);
-    let wish_direction = rotation * Vec3::new(axis.x, 0.0, -axis.y);
-    let jump_pressed = keys.just_pressed(KeyCode::Space);
+    let yaw = camera.single().map(|orbit| orbit.yaw).unwrap_or(0.0);
+    let axis = input.move_axis.clamp_length_max(1.0);
+    let wish_direction = camera_relative_wish(yaw, axis);
+    let jump_pressed = input.jump_pressed;
 
     for (config, mut velocity, mut grounded) in &mut players {
         let current_horizontal = Vec3::new(velocity.0.x, 0.0, velocity.0.z);
@@ -323,7 +317,7 @@ fn player_movement(
 
 /// Smoothly rotate the visual model toward the horizontal velocity.
 fn update_facing(
-    time: Res<Time>,
+    time: Res<Time<Virtual>>,
     players: Query<&LinearVelocity, (With<Player>, Without<PlayerModel>)>,
     mut models: Query<&mut Transform, With<PlayerModel>>,
 ) {
@@ -348,7 +342,7 @@ fn update_facing(
 
 /// Swing arms and legs in opposite phases while walking on the ground.
 fn animate_r6_limbs(
-    time: Res<Time>,
+    time: Res<Time<Virtual>>,
     mut player: Query<(&LinearVelocity, &Grounded, &mut WalkAnimation), With<Player>>,
     mut limbs: Query<(&PlayerLimb, &mut Transform)>,
 ) {
@@ -416,5 +410,22 @@ mod tests {
         let delta = shortest_angle_delta(3.0, -3.0);
         assert!(delta > 0.0);
         assert!((delta - (std::f32::consts::TAU - 6.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn movement_is_camera_relative() {
+        // Camera yaw 0 looks toward -Z: forward is -Z, right is +X.
+        let forward = camera_relative_wish(0.0, Vec2::new(0.0, 1.0));
+        assert!(forward.distance(Vec3::NEG_Z) < 1e-5);
+        let right = camera_relative_wish(0.0, Vec2::new(1.0, 0.0));
+        assert!(right.distance(Vec3::X) < 1e-5);
+
+        // Turning the camera right (yaw -90 deg) makes forward point +X and
+        // strafing right point +Z.
+        let yaw = -std::f32::consts::FRAC_PI_2;
+        let forward = camera_relative_wish(yaw, Vec2::new(0.0, 1.0));
+        assert!(forward.distance(Vec3::X) < 1e-5);
+        let right = camera_relative_wish(yaw, Vec2::new(1.0, 0.0));
+        assert!(right.distance(Vec3::Z) < 1e-5);
     }
 }
