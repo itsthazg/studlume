@@ -2,10 +2,12 @@
 agp = "8.4.0"
 gamesActivity = "4.4.0"
 androidxCore = "1.13.1"
+androidxAppcompat = "1.6.1"
 
 [libraries]
 games-activity = { group = "androidx.games", name = "games-activity", version.ref = "gamesActivity" }
 androidx-core = { group = "androidx.core", name = "core", version.ref = "androidxCore" }
+androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "androidxAppcompat" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
