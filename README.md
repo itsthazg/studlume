@@ -1,18 +1,18 @@
-# Blocky Template
+# StudLume
 
-A blocky sandbox template experience written from scratch in Rust with
-Bevy 0.20.1 (3D + UI) and Avian 3D 0.8.0 physics, targeting Android
+A sandbox template experience written from scratch in Rust with
+a 3D engine and a physics library (exact crates and versions are declared in Cargo.toml), targeting Android
 (and desktop for development).
 
 Everything in the world is procedural: meshes are built from primitives,
 materials are solid colors or runtime-generated grid textures and skybox
-cubemaps, and the UI uses Bevy's built-in font. No external asset files are
+cubemaps, and the UI uses the engine's built-in font. No external asset files are
 bundled or downloaded.
 
 ## Features
 
-- **R6 blocky character** built from six boxed parts with a procedural walk
-  swing, Avian dynamic body with locked rotation, velocity-based controller.
+- **R6 cube character** built from six boxed parts with a procedural walk
+  swing, physics dynamic body with locked rotation, velocity-based controller.
 - **Template units**: 1 stud = 0.28 m, `WalkSpeed = 16 studs/s` (4.48 m/s),
   gravity `196.2 studs/s²` (54.936 m/s²), `JumpHeight = 7.2 studs` (2.016 m).
 - **Third-person orbit camera**: FOV 70°, drag to look, wheel/pinch to zoom,
@@ -20,14 +20,14 @@ bundled or downloaded.
 - **Lighting**: directional sun with shadows + night moon light, procedural
   dynamic skybox with sun/moon/stars, distance fog, HDR bloom, day/night cycle
   and Low/Medium/High quality presets.
-- **Blocky UI**: top bar (menu button, world title, clock), chat box,
+- **Game UI**: top bar (menu button, world title, clock), chat box,
   player list, health bar, 4-slot hotbar, touch joystick/jump overlay, and a
   pause menu with Resume / Reset Character / Leave, world picker and lighting
   controls.
 - **Three templates** loaded at runtime from the pause menu:
   - **Baseplate** — 512 × 20 × 512 stud gray baseplate.
   - **Flat Terrain** — green 512 × 4 × 512 stud field with deterministic
-    blocky trees and rocks around a clear spawn area.
+    cube trees and rocks around a clear spawn area.
   - **Obby** — floating obstacle course with two checkpoints, finish pad,
     flags, chat progress, kill plane and checkpoint respawning.
 
@@ -50,10 +50,10 @@ reached. Flags turn from amber to green when their checkpoint is reached.
 
 ```
 src/
-  lib.rs            App state, GameSet ordering, plugin wiring, #[bevy_main]
-  main.rs           Desktop binary entry (calls blocky_template::main)
+  lib.rs            App state, GameSet ordering, plugin wiring, engine entry macro
+  main.rs           Desktop binary entry (calls studlume::main)
   constants.rs      Stud-to-meter conversion and template defaults
-  player/           R6 avatar, Avian body, movement, animation, health, respawn
+  player/           R6 avatar, physics body, movement, animation, health, respawn
   camera/           Third-person orbit camera and SnapCamera
   input/            Unified PlayerInput; keyboard/mouse + touch gesture modules
   lighting/         Lighting resource, sun/moon, procedural sky, fog, bloom,
@@ -62,7 +62,7 @@ src/
                     baseplate.rs, flat_terrain.rs, obby.rs
   ui/               HUD (top bar, chat, player list, health, hotbar), pause
                     menu, touch overlay and button styling/observers
-android/            Gradle project that packages libblocky_template.so
+android/            Gradle project that packages libstudlume.so
 .github/workflows/  CI jobs for checks and the Android APK release build
 docs/DECISIONS.md   Engineering decisions for each phase
 ```
@@ -87,14 +87,14 @@ verification.
 
 ## Android
 
-The Android app (`dev.itsthazg.blockytemplate`, minSdk 31, targetSdk 33) loads
-`libblocky_template.so` from a `GameActivity` subclass in
-`android/app/src/main/java/dev/itsthazg/blockytemplate/MainActivity.java`. The
+The Android app (`dev.itsthazg.studlume`, minSdk 31, targetSdk 33) loads
+`libstudlume.so` from a `GameActivity` subclass in
+`android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`. The
 crate builds as `["lib", "cdylib"]` and `src/lib.rs` exposes
-`#[bevy_main] pub fn main()`, which generates the `android_main` entry point
-that `android-activity` (via Bevy's `android-game-activity` feature) calls.
+the engine entry macro on `pub fn main()`, which generates the `android_main` entry point
+that `android-activity` (via the engine's `android-game-activity` feature) calls.
 Startup uses `WinitSettings::mobile()` on Android. Dependencies use
-`rustls`/wgpu from Bevy, so OpenSSL is not needed.
+The engine pulls in `rustls`/wgpu, so no system TLS library is needed.
 
 The manifest declares no permissions. The game runs fully offline, collects no
 personal data, and has no accounts, ads, or purchases; treat that as the

@@ -1,5 +1,5 @@
-//! Blocky Template: a blocky 3D template experience built on
-//! Bevy 0.20 and Avian 3D, targeting Android (and desktop for development).
+//! StudLume: a 3D template experience built on
+//! the 3D engine and physics library, targeting Android (and desktop for development).
 //!
 //! Module layout:
 //! - [`constants`]: studs-to-meters conversion and template defaults
@@ -7,7 +7,7 @@
 //! - [`camera`]: third-person orbit camera
 //! - [`input`]: touch and keyboard/mouse input
 //! - [`lighting`]: sun, sky, fog, bloom and day/night cycle
-//! - [`ui`]: Blocky HUD, pause menu and touch overlay
+//! - [`ui`]: Game HUD, pause menu and touch overlay
 //! - [`templates`]: template registry and world builders
 
 pub mod camera;
@@ -46,7 +46,7 @@ pub enum GameSet {
     Ui,
 }
 
-/// Application entry point. `#[bevy_main]` generates the Android entry glue
+/// Application entry point. The engine entry macro generates the Android entry glue
 /// while the desktop binary in `src/main.rs` calls this function directly.
 #[bevy_main]
 pub fn main() {
@@ -61,7 +61,7 @@ pub fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Blocky Template".into(),
+                title: "StudLume".into(),
                 resolution: WindowResolution::new(1280, 720),
                 ..default()
             }),

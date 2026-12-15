@@ -2,7 +2,7 @@
 //! and two-finger pinch zoom.
 //!
 //! All positions are in logical window pixels (top-left origin), matching
-//! Bevy's `Touches` and `Window::width()`/`height()`.
+//! the engine's `Touches` and `Window::width()`/`height()`.
 //!
 //! [`TouchControls`] stores both the per-touch roles and the layout/visual
 //! state that the HUD overlay draws.
@@ -224,7 +224,7 @@ impl TouchControls {
     }
 }
 
-/// Update touch roles and per-frame touch outputs from Bevy's [`Touches`].
+/// Update touch roles and per-frame touch outputs from the engine's [`Touches`].
 ///
 /// Results are stored on `controls` (`joystick_axis`, `jump_pressed`,
 /// `look_delta`, `pinch_zoom_delta`); the caller merges them into

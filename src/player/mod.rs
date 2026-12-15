@@ -1,4 +1,4 @@
-//! The blocky R6-style avatar: model, physics body, movement and walk animation.
+//! The cube R6-style avatar: model, physics body, movement and walk animation.
 
 use avian3d::prelude::*;
 use bevy::{prelude::*, time::Virtual};
@@ -166,7 +166,7 @@ pub struct WalkAnimation {
     pub blend: f32,
 }
 
-/// Material colors of the classic blocky R6 avatar.
+/// Material colors of the classic cube R6 avatar.
 const HEAD_AND_ARM_COLOR: Color = Color::srgb(0.98, 0.82, 0.12);
 const TORSO_COLOR: Color = Color::srgb(0.05, 0.36, 0.78);
 const LEG_COLOR: Color = Color::srgb(0.16, 0.58, 0.16);

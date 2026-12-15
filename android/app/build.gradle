@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'dev.itsthazg.blockytemplate'
+    namespace 'dev.itsthazg.studlume'
     compileSdk 34
 
     defaultConfig {
-        applicationId "dev.itsthazg.blockytemplate"
+        applicationId "dev.itsthazg.studlume"
         minSdk 31
         targetSdk 33
         versionCode 1
@@ -19,12 +19,12 @@ android {
 
     signingConfigs {
         release {
-            def keystorePath = System.getenv("BLOCKY_KEYSTORE_FILE")
+            def keystorePath = System.getenv("STUDLUME_KEYSTORE_FILE")
             if (keystorePath) {
                 storeFile file(keystorePath)
-                storePassword System.getenv("BLOCKY_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("BLOCKY_KEY_ALIAS")
-                keyPassword System.getenv("BLOCKY_KEY_PASSWORD")
+                storePassword System.getenv("STUDLUME_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("STUDLUME_KEY_ALIAS")
+                keyPassword System.getenv("STUDLUME_KEY_PASSWORD")
             }
         }
     }
@@ -35,7 +35,7 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             // CI can inject a real release keystore through environment variables.
             // Without one, fall back to the debug signing key so the APK stays installable.
-            if (System.getenv("BLOCKY_KEYSTORE_FILE")) {
+            if (System.getenv("STUDLUME_KEYSTORE_FILE")) {
                 signingConfig signingConfigs.release
             } else {
                 signingConfig signingConfigs.debug

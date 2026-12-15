@@ -1,4 +1,4 @@
-//! Blocky user interface:
+//! Game user interface:
 //! - HUD while [`AppState::Playing`]: top bar with menu button, current world
 //!   title and clock chip, chat box, player list, health bar and a 4-slot
 //!   hotbar ([`hud`]);
@@ -7,7 +7,7 @@
 //!   controls, with virtual time paused behind it ([`pause`]);
 //! - a non-interactive touch control overlay ([`touch`]).
 //!
-//! Buttons are headless [`Button`] widgets from `bevy_ui_widgets`. An
+//! Buttons are headless [`Button`] widgets from the engine's UI crate. An
 //! [`Activate`] observer updates resources and state, while visuals use
 //! picking's [`Hovered`] component and the widget's `Pressed` component,
 //! styled centrally by [`style_buttons`].
@@ -104,7 +104,7 @@ pub struct ChatLog {
 impl Default for ChatLog {
     fn default() -> Self {
         let mut log = Self::new(CHAT_HISTORY);
-        log.push("System", "Welcome to Blocky Template!");
+        log.push("System", "Welcome to StudLume!");
         if cfg!(target_os = "android") {
             log.push("Tips", "Left stick: move | Right drag: look | JUMP: jump");
         } else {
@@ -437,7 +437,7 @@ fn on_hotbar_slot_activate(
 /// changes. `Hovered` always exists on our buttons, so `Ref::is_changed`
 /// catches hover transitions and the insertion of `Pressed` / `ButtonSelected`;
 /// removals are reported through `RemovedComponents` because change detection
-/// does not report them (same pattern as Bevy's `ui_texture_slice` example).
+/// does not report them (same pattern as the engine's `ui_texture_slice` example).
 #[allow(clippy::type_complexity)]
 fn style_buttons(
     mut buttons: Query<

@@ -7,15 +7,15 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.BlockyTemplate">
+        android:theme="@style/Theme.StudLume">
         <activity
             android:name=".MainActivity"
             android:configChanges="layoutDirection|locale|orientation|keyboardHidden|screenSize|smallestScreenSize|density|keyboard|navigation|screenLayout|uiMode"
             android:exported="true"
-            android:theme="@style/Theme.BlockyTemplate">
+            android:theme="@style/Theme.StudLume">
             <meta-data
                 android:name="android.app.lib_name"
-                android:value="blocky_template" />
+                android:value="studlume" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

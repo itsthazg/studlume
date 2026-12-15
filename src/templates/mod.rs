@@ -4,7 +4,7 @@
 //! Available templates:
 //! - **Baseplate** ([`baseplate`]): the classic 512 x 20 x 512 stud gray base;
 //! - **Flat Terrain** ([`flat_terrain`]): a 512 x 4 x 512 grassy field with
-//!   deterministic blocky trees and rocks;
+//!   deterministic cube trees and rocks;
 //! - **Obby** ([`obby`]): a floating obstacle course with checkpoints, flags,
 //!   respawning and a finish pad.
 //!
@@ -70,7 +70,7 @@ impl TemplateId {
     pub const fn description(self) -> &'static str {
         match self {
             TemplateId::Baseplate => "Classic 512 x 512 gray baseplate.",
-            TemplateId::FlatTerrain => "Grassy field with blocky trees and rocks.",
+            TemplateId::FlatTerrain => "Grassy field with cube trees and rocks.",
             TemplateId::Obby => "Jump across floating pads and reach the finish.",
         }
     }

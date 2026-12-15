@@ -1,25 +1,25 @@
 # Decisions
 
-Important engineering decisions for `blocky-template`.
+Important engineering decisions for `studlume`.
 
 ## Engine and dependencies
 
-- **Bevy 0.20.1 + Avian 3D 0.8.0** (latest on crates.io as of 2026-12-15).
-  Bevy 0.20 requires edition 2024 / Rust 1.97.1; the Termux toolchain is
+- **3D engine 0.20.1 + physics library 0.8.0** (exact versions pinned in Cargo.toml).
+  The engine requires edition 2024 / Rust 1.97.1; the Termux toolchain is
   rustc/cargo 1.100.1.
-- Bevy is built with `default-features = false` and only `3d`, `ui`,
+- The engine is built with `default-features = false` and only `3d`, `ui`,
   `default_font`, `android-game-activity`. This keeps the Android binary
   smaller by leaving out 2D, audio, etc. `3d` and `ui` already pull in
   render, light, post-processing, picking and `ui_widgets`.
-- Avian is built with `3d`, `parry-f32`, `parallel` (no default features).
+- The physics library is built with `3d`, `parry-f32`, `parallel` (no default features).
 - No game files (textures, models, fonts) are bundled. Every visual is a
   procedural mesh, solid material, or runtime-generated image; UI uses
-  Bevy's built-in default font.
+  the engine's built-in default font.
 
 ## Units
 
 - Template design units are **studs**; the simulation runs in **meters**
-  (1 stud = 0.28 m) so Bevy's lighting, physics and shadows use sane scales.
+  (1 stud = 0.28 m) so the engine's lighting, physics and shadows use sane scales.
 - `constants.rs` is the only place studs are converted.
   - `WalkSpeed = 16 studs/s` -> `4.48 m/s`
   - gravity `196.2 studs/s^2` -> `54.936 m/s^2`
@@ -30,10 +30,10 @@ Important engineering decisions for `blocky-template`.
 
 ## Character
 
-- Blocky R6 proportions: 4 studs wide, 5 studs tall, 1 stud deep, built
+- Cube R6 proportions: 4 studs wide, 5 studs tall, 1 stud deep, built
   from six boxed parts (head, torso, 2 arms, 2 legs) plus simple face
   details.
-- The physics root is an Avian dynamic body with a cuboid collider sized to
+- The physics root is a physics dynamic body with a cuboid collider sized to
   the full R6 box, locked rotations, zero friction and zero restitution.
   Movement uses velocity control (no forces), which gives crisp stops and starts.
 - Ground detection is a downward `ShapeCaster` + `ShapeHits` probe with a
@@ -76,7 +76,7 @@ Important engineering decisions for `blocky-template`.
   with a -0.35 Z tilt so shadows are not axis-aligned. A non-shadow-casting
   blue moon light takes over at night.
 - Sky is a runtime-generated procedural cubemap (6 faces x face_size, 16/32/64
-  by quality) with a zenith/horizon gradient, sun glow/disc, moon and blocky
+  by quality) with a zenith/horizon gradient, sun glow/disc, moon and cube
   stars. It is rebuilt immediately when quality changes resolution and
   refreshed on a timer while time advances (timer uses real time so sky edits
   still show while paused).
@@ -107,7 +107,7 @@ Important engineering decisions for `blocky-template`.
   242 px).
 - Hotbar selection: `HotbarSelection` resource; keys 1-4 (top row or numpad)
   or tapping a slot selects it. Selected slot carries `ButtonSelected`.
-- Buttons use the headless `bevy::ui_widgets::Button` + `ActivateOnPress`,
+- Buttons use the headless `ui_widgets::Button` + `ActivateOnPress`,
   picking's `Hovered`, and the widget's `Pressed` component. A single
   `style_buttons` system applies per-button `ButtonColors` when hover/pressed/
   selected state changes (including `RemovedComponents` for unpress/unselect).
@@ -151,12 +151,12 @@ Important engineering decisions for `blocky-template`.
 - Every world root (floor, pads, each tree, each rock) is a top-level physics
   entity carrying `TemplateEntity`; no physics bodies are nested under an
   empty parent. Visual-only parts (tree canopies, checkpoint flag poles/banners)
-  are children without colliders. Avian scales root colliders by
+  are children without colliders. The physics library scales root colliders by
   `Transform.scale`, so props use a uniformly scaled root.
 - **Baseplate**: 512 x 20 x 512 studs, top at `y = 0`, gray grid material
   (`srgb(0.42, 0.44, 0.48)`), static cuboid collider.
 - **Flat Terrain**: 512 x 4 x 512 studs green grid floor, top at `y = 0`,
-  26 blocky trees and 12 rocks placed by a fixed-seed LCG (`flat_terrain_props`)
+  26 cube trees and 12 rocks placed by a fixed-seed LCG (`flat_terrain_props`)
   inside +-228 studs, outside a 26-stud spawn-clear radius and at least 10 studs
   apart. Trees: 1 x 4 x 1 stud trunk collider with three non-colliding canopy
   boxes; rocks: rotated 2.2 x 1.5 x 1.8 stud cuboid collider sunk slightly into
@@ -194,18 +194,17 @@ Important engineering decisions for `blocky-template`.
 
 ## Android
 
-- `crate-type = ["lib", "cdylib"]`; `src/lib.rs` exposes `#[bevy_main] pub fn
-  main()`, and the desktop binary calls into it.
-- Startup uses Bevy's `WinitSettings::mobile()` and turns MSAA off on
+- `crate-type = ["lib", "cdylib"]`; `src/lib.rs` exposes the engine entry macro on `pub fn main()`, and the desktop binary calls into it.
+- Startup uses the engine's `WinitSettings::mobile()` and turns MSAA off on
   Android by default; the lighting quality preset can override render
   settings.
-- Rendering uses `rustls`/wgpu defaults from Bevy; no OpenSSL dependency.
-- Packaging follows the Bevy 0.20.1 mobile example: a thin Gradle project in
+- Rendering uses `rustls`/wgpu defaults from the engine; no system TLS dependency.
+- Packaging uses a thin Gradle project in
   `android/` (Gradle 8.6, AGP 8.4.0, compileSdk 34, minSdk 31, targetSdk 33,
   arm64-v8a only) whose `MainActivity` extends `GameActivity` from
   `androidx.games:games-activity:4.4.0`. Gaming Activity needs API 31+, which
-  sets the minimum SDK. The application id is `dev.itsthazg.blockytemplate`
-  and the native library name is `blocky_template`, matching the cdylib
+  sets the minimum SDK. The application id is `dev.itsthazg.studlume`
+  and the native library name is `studlume`, matching the cdylib
   target and the `android.app.lib_name` manifest entry.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK

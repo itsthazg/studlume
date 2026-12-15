@@ -1,7 +1,7 @@
 //! Shared world constants.
 //!
 //! This project uses *studs* as its design unit. The whole simulation runs in meters
-//! (so Bevy, Avian and the renderer agree on scale), and this module is the one
+//! (so the engine, physics library and renderer agree on scale), and this module is the one
 //! place where studs are converted to meters.
 //!
 //! 1 stud = 0.28 m.

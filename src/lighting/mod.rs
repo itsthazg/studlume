@@ -395,7 +395,7 @@ pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
         color = add3(color, [0.65, 0.75, 1.0], halo);
         color = add3(color, [0.85, 0.9, 1.0], disc);
 
-        // Blocky stars above the horizon.
+        // Cube stars above the horizon.
         let star = star_brightness(dir) * params.night * smoothstep(0.02, 0.22, dir.y);
         color = add3(color, [0.95, 0.97, 1.0], star);
     }

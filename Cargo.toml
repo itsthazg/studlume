@@ -1,18 +1,18 @@
 [package]
-name = "blocky-template"
+name = "studlume"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.97.1"
-description = "A blocky sandbox template game built with Bevy 3D and Avian physics, targeting Android."
+description = "A sandbox template game targeting Android."
 license = "MIT OR Apache-2.0"
 publish = false
 
 [lib]
-name = "blocky_template"
+name = "studlume"
 crate-type = ["lib", "cdylib"]
 
 [[bin]]
-name = "blocky-template"
+name = "studlume"
 path = "src/main.rs"
 
 [dependencies]

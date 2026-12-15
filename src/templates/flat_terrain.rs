@@ -1,5 +1,5 @@
 //! Flat Terrain template: a 512 x 4 x 512 stud grassy floor with its top
-//! surface at `y = 0`, decorated with deterministic blocky trees and rocks.
+//! surface at `y = 0`, decorated with deterministic cube trees and rocks.
 //!
 //! All decoration positions come from a fixed-seed generator
 //! ([`flat_terrain_props`]) and leave a clear circle around the spawn point at

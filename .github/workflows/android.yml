@@ -95,10 +95,10 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             {
-              echo "BLOCKY_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
-              echo "BLOCKY_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
-              echo "BLOCKY_KEY_ALIAS=$ANDROID_KEY_ALIAS"
-              echo "BLOCKY_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+              echo "STUDLUME_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
+              echo "STUDLUME_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "STUDLUME_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+              echo "STUDLUME_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
             } >> "$GITHUB_ENV"
             echo "Signing with the configured release keystore."
           else
@@ -114,14 +114,14 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk dist/blocky-template.apk
-          ls -lh dist/blocky-template.apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist/studlume.apk
+          ls -lh dist/studlume.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: blocky-template-apk
-          path: dist/blocky-template.apk
+          name: studlume-apk
+          path: dist/studlume.apk
           if-no-files-found: error
 
   release:
@@ -134,11 +134,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: blocky-template-apk
+          name: studlume-apk
           path: dist
 
       - name: Rename APK for release
-        run: mv dist/blocky-template.apk "dist/blocky-template-${GITHUB_REF_NAME#v}.apk"
+        run: mv dist/studlume.apk "dist/studlume-${GITHUB_REF_NAME#v}.apk"
 
       - name: Create release with APK asset
         env:
@@ -146,5 +146,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/*.apk \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Blocky Template $GITHUB_REF_NAME" \
+            --title "StudLume $GITHUB_REF_NAME" \
             --generate-notes

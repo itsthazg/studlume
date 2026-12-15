@@ -218,7 +218,7 @@ fn menu_header() -> impl Bundle {
             ..default()
         },
         children![
-            text_node("Blocky Template", 24.0, COLOR_TEXT),
+            text_node("StudLume", 24.0, COLOR_TEXT),
             text_node("Game Paused", 12.0, COLOR_TEXT_DIM),
         ],
     )
