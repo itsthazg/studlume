@@ -1,36 +1,861 @@
-//! Phase 1 environment: a directional sun with shadows and basic ambient light.
-//! Phase 3 replaces this with the full day/night `Lighting` system.
+//! Lighting: sun, moon, procedural skybox, distance fog, bloom, automatic
+//! day/night cycle and render quality presets.
+//!
+//! Everything is driven by the [`Lighting`] resource:
+//! - `clock_time` (hours `0..24`) positions the sun/moon and colors the sky,
+//!   ambient light, fog and clear color;
+//! - `brightness` scales the sun, moon, ambient and sky brightness;
+//! - `ambient` scales ambient light;
+//! - `fog` (0..1) drives exponential distance fog on the camera;
+//! - `bloom` (0..1) drives the camera bloom intensity;
+//! - `quality` selects shadow, bloom, MSAA and sky texture budgets.
+//!
+//! No image files are loaded: the skybox cubemap is generated at runtime and
+//! refreshed when the time of day changes.
 
-use bevy::{light::CascadeShadowConfigBuilder, prelude::*};
+use bevy::{
+    asset::RenderAssetUsages,
+    image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
+    light::{
+        CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, Skybox,
+    },
+    post_process::bloom::Bloom,
+    prelude::*,
+    render::render_resource::{
+        Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+    },
+    time::Virtual,
+};
+
+use crate::{GameSet, camera::MainCamera};
+
+/// Sun illuminance at full daylight (lux), before `Lighting::brightness`.
+pub const SUN_MAX_ILLUMINANCE: f32 = 15_000.0;
+/// Moon illuminance at full night (lux), before `Lighting::brightness`.
+pub const MOON_MAX_ILLUMINANCE: f32 = 900.0;
+/// Ambient light brightness at full daylight with `ambient = 1.0`.
+pub const BASE_AMBIENT_BRIGHTNESS: f32 = 300.0;
+/// `Skybox::brightness` at full daylight with `brightness = 1.0`.
+pub const SKYBOX_BASE_BRIGHTNESS: f32 = 1000.0;
+/// Exponential fog density at `fog = 1.0` (per meter).
+pub const FOG_DENSITY_PER_UNIT: f32 = 0.012;
+/// Bloom intensity at `bloom = 1.0`.
+pub const BLOOM_MAX_INTENSITY: f32 = 0.8;
+
+/// How many hours a full day takes at the default cycle speed (10 minutes).
+pub const DEFAULT_DAY_LENGTH_SECONDS: f32 = 600.0;
+/// Default automatic day/night speed in hours per second.
+pub const DEFAULT_DAY_CYCLE_SPEED: f32 = 24.0 / DEFAULT_DAY_LENGTH_SECONDS;
+
+/// Preset times of day (hours) cycled by the pause menu button.
+pub const TIME_PRESETS: [f32; 4] = [6.0, 12.0, 17.5, 22.0];
+
+/// Render quality presets for the lighting system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum QualityPreset {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+impl QualityPreset {
+    pub const ALL: [QualityPreset; 3] = [
+        QualityPreset::Low,
+        QualityPreset::Medium,
+        QualityPreset::High,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            QualityPreset::Low => "Low",
+            QualityPreset::Medium => "Medium",
+            QualityPreset::High => "High",
+        }
+    }
+
+    /// Next preset in the Low -> Medium -> High -> Low cycle.
+    pub fn cycle(self) -> Self {
+        match self {
+            QualityPreset::Low => QualityPreset::Medium,
+            QualityPreset::Medium => QualityPreset::High,
+            QualityPreset::High => QualityPreset::Low,
+        }
+    }
+
+    /// Resolution of each directional shadow cascade.
+    pub fn shadow_map_size(self) -> usize {
+        match self {
+            QualityPreset::Low => 512,
+            QualityPreset::Medium => 1024,
+            QualityPreset::High => 2048,
+        }
+    }
+
+    /// Number of shadow cascades around the camera.
+    pub fn shadow_cascades(self) -> usize {
+        match self {
+            QualityPreset::Low => 1,
+            QualityPreset::Medium => 2,
+            QualityPreset::High => 4,
+        }
+    }
+
+    /// Maximum shadow distance in meters.
+    pub fn shadow_distance(self) -> f32 {
+        match self {
+            QualityPreset::Low => 35.0,
+            QualityPreset::Medium => 60.0,
+            QualityPreset::High => 100.0,
+        }
+    }
+
+    /// Far bound of the first shadow cascade in meters.
+    pub fn first_cascade_far_bound(self) -> f32 {
+        match self {
+            QualityPreset::Low => 20.0,
+            QualityPreset::Medium => 12.0,
+            QualityPreset::High => 14.0,
+        }
+    }
+
+    /// Whether bloom post-processing is available at this preset.
+    pub fn bloom_enabled(self) -> bool {
+        !matches!(self, QualityPreset::Low)
+    }
+
+    /// Camera MSAA setting. Kept off on Low/Medium for mobile GPUs.
+    pub fn msaa(self) -> Msaa {
+        match self {
+            QualityPreset::Low | QualityPreset::Medium => Msaa::Off,
+            QualityPreset::High => Msaa::Sample4,
+        }
+    }
+
+    /// Edge length of each cubemap sky face, in pixels.
+    pub fn sky_face_size(self) -> u32 {
+        match self {
+            QualityPreset::Low => 16,
+            QualityPreset::Medium => 32,
+            QualityPreset::High => 64,
+        }
+    }
+
+    /// Minimum time in seconds between sky cubemap regenerations.
+    pub fn sky_refresh_interval(self) -> f32 {
+        match self {
+            QualityPreset::Low => 0.3,
+            QualityPreset::Medium => 0.15,
+            QualityPreset::High => 0.08,
+        }
+    }
+}
+
+/// Global lighting state. Edit fields at runtime (for example from the pause
+/// menu) and the scene updates automatically.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct Lighting {
+    /// Time of day in hours, wrapped to `0.0..24.0`.
+    /// `6.0` sunrise, `12.0` noon, `18.0` sunset, `0.0` midnight.
+    pub clock_time: f32,
+    /// Overall light multiplier (sun, moon, ambient, sky, fog glow).
+    pub brightness: f32,
+    /// Ambient light multiplier.
+    pub ambient: f32,
+    /// Distance fog amount, `0.0..=1.0`.
+    pub fog: f32,
+    /// Bloom intensity, `0.0..=1.0` (disabled at [`QualityPreset::Low`]).
+    pub bloom: f32,
+    /// Hours of game time per second for the automatic day/night cycle.
+    /// `0.0` freezes the clock. Default: a full day every 10 minutes.
+    pub day_cycle_hours_per_second: f32,
+    /// Render quality preset.
+    pub quality: QualityPreset,
+}
+
+impl Default for Lighting {
+    fn default() -> Self {
+        Self {
+            // Mid-afternoon, close to the Roblox Studio default.
+            clock_time: 14.0,
+            brightness: 1.0,
+            ambient: 1.0,
+            fog: 0.25,
+            bloom: 0.15,
+            day_cycle_hours_per_second: DEFAULT_DAY_CYCLE_SPEED,
+            quality: QualityPreset::Medium,
+        }
+    }
+}
+
+impl Lighting {
+    /// Clock formatted as `HH:MM` in 24-hour time.
+    pub fn clock_label(&self) -> String {
+        format_clock_time(self.clock_time)
+    }
+
+    /// True when the automatic day/night cycle advances the clock.
+    pub fn cycle_enabled(&self) -> bool {
+        self.day_cycle_hours_per_second != 0.0
+    }
+}
+
+/// Format hours (`0..24`) as `HH:MM`.
+pub fn format_clock_time(clock_time: f32) -> String {
+    let hours_total = clock_time.rem_euclid(24.0);
+    let hours = hours_total.floor() as u32;
+    let minutes = ((hours_total - hours as f32) * 60.0).round() as u32;
+    let (hours, minutes) = if minutes >= 60 {
+        ((hours + 1) % 24, 0)
+    } else {
+        (hours, minutes)
+    };
+    format!("{hours:02}:{minutes:02}")
+}
+
+/// Next time-of-day preset after `clock_time`, wrapping to the first one.
+pub fn next_time_preset(clock_time: f32) -> f32 {
+    let current = clock_time.rem_euclid(24.0);
+    TIME_PRESETS
+        .iter()
+        .copied()
+        .find(|preset| *preset > current + 0.05)
+        .unwrap_or(TIME_PRESETS[0])
+}
+
+/// Unit vector pointing from the world toward the sun for a given time.
+///
+/// The sun rises in the east (`+X`) at 6:00, passes high overhead at 12:00,
+/// and sets in the west (`-X`) at 18:00. A small `-Z` tilt keeps shadows from
+/// lining up with the world axes.
+pub fn sun_direction(clock_time: f32) -> Vec3 {
+    let hours = clock_time.rem_euclid(24.0);
+    let angle = (hours - 6.0) / 12.0 * std::f32::consts::PI;
+    Vec3::new(angle.cos(), angle.sin(), -0.35).normalize()
+}
+
+/// Smooth Hermite interpolation between 0 and 1.
+pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    if (edge1 - edge0).abs() <= f32::EPSILON {
+        return if x < edge0 { 0.0 } else { 1.0 };
+    }
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Day/night factors derived from the clock; also used to build the sky.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkyParams {
+    /// Direction toward the sun.
+    pub sun_dir: Vec3,
+    /// 0 at night, 1 in full daylight.
+    pub day: f32,
+    /// Warm glow near sunrise and sunset.
+    pub twilight: f32,
+    /// 1 at night, 0 during the day.
+    pub night: f32,
+}
+
+impl Default for SkyParams {
+    fn default() -> Self {
+        sky_params(Lighting::default().clock_time)
+    }
+}
+
+/// Compute sky/day factors for a clock time.
+pub fn sky_params(clock_time: f32) -> SkyParams {
+    let sun_dir = sun_direction(clock_time);
+    let height = sun_dir.y;
+    SkyParams {
+        sun_dir,
+        day: smoothstep(-0.12, 0.18, height),
+        twilight: smoothstep(-0.22, 0.02, height) * (1.0 - smoothstep(0.04, 0.34, height)),
+        night: 1.0 - smoothstep(-0.22, 0.04, height),
+    }
+}
+
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+fn add3(a: [f32; 3], b: [f32; 3], scale: f32) -> [f32; 3] {
+    [a[0] + b[0] * scale, a[1] + b[1] * scale, a[2] + b[2] * scale]
+}
+
+fn clamp3(a: [f32; 3]) -> [f32; 3] {
+    [
+        a[0].clamp(0.0, 1.0),
+        a[1].clamp(0.0, 1.0),
+        a[2].clamp(0.0, 1.0),
+    ]
+}
+
+/// Directional light color for the sun, shifting warm at twilight (sRGB).
+pub fn sun_color(twilight: f32) -> [f32; 3] {
+    mix3(
+        [1.0, 0.96, 0.88],
+        [1.0, 0.62, 0.34],
+        twilight.clamp(0.0, 1.0),
+    )
+}
+
+/// Ambient light color (sRGB) for the current day/twilight factors.
+pub fn ambient_color(day: f32, twilight: f32) -> [f32; 3] {
+    let night = [0.2, 0.27, 0.52];
+    let daylight = [0.72, 0.82, 1.0];
+    let sunset = [0.9, 0.68, 0.58];
+    let base = mix3(night, daylight, day.clamp(0.0, 1.0));
+    mix3(base, sunset, twilight.clamp(0.0, 1.0) * 0.45)
+}
+
+/// Zenith and horizon sky colors (sRGB) for the given sky parameters.
+pub fn sky_palette(params: &SkyParams) -> ([f32; 3], [f32; 3]) {
+    let night_zenith = [0.015, 0.03, 0.085];
+    let night_horizon = [0.055, 0.085, 0.17];
+    let day_zenith = [0.16, 0.38, 0.82];
+    let day_horizon = [0.62, 0.8, 0.96];
+    let sunset_zenith = [0.28, 0.3, 0.58];
+    let sunset_horizon = [0.98, 0.55, 0.28];
+
+    let day = params.day.clamp(0.0, 1.0);
+    let twilight = params.twilight.clamp(0.0, 1.0);
+
+    let mut zenith = mix3(night_zenith, day_zenith, day);
+    let mut horizon = mix3(night_horizon, day_horizon, day);
+    zenith = mix3(zenith, sunset_zenith, twilight * 0.65);
+    horizon = mix3(horizon, sunset_horizon, twilight * 0.85);
+    (zenith, horizon)
+}
+
+/// Horizon color used for fog and clear color (sRGB).
+pub fn horizon_color(params: &SkyParams) -> [f32; 3] {
+    sky_palette(params).1
+}
+
+fn hash_cell(x: i32, y: i32, z: i32) -> u32 {
+    let mut h = (x as u32)
+        .wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0x5bd1_e995);
+    h ^ (h >> 15)
+}
+
+fn star_brightness(dir: Vec3) -> f32 {
+    if dir.y <= 0.03 {
+        return 0.0;
+    }
+    let scale = 26.0;
+    let x = (dir.x * scale).floor() as i32;
+    let y = (dir.y * scale).floor() as i32;
+    let z = (dir.z * scale).floor() as i32;
+    let hash = hash_cell(x, y, z);
+    if hash % 83 == 0 {
+        0.45 + ((hash >> 8) & 0xff) as f32 / 255.0 * 0.55
+    } else {
+        0.0
+    }
+}
+
+/// Procedural sky color (sRGB `0..=1`) for a world direction.
+pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
+    let dir = direction.normalize_or_zero();
+    let (zenith, horizon) = sky_palette(params);
+
+    let mut color = if dir.y >= 0.0 {
+        let t = dir.y.clamp(0.0, 1.0).powf(0.45);
+        mix3(horizon, zenith, t)
+    } else {
+        let ground = [horizon[0] * 0.35, horizon[1] * 0.35, horizon[2] * 0.38];
+        let t = (-dir.y).clamp(0.0, 1.0).powf(0.5);
+        mix3(horizon, ground, t)
+    };
+
+    // Sun glow and disc.
+    let sun_amount = dir.dot(params.sun_dir).max(0.0);
+    let sun_visibility = smoothstep(-0.08, 0.04, params.sun_dir.y);
+    if sun_visibility > 0.0 {
+        let glow = sun_amount.powf(24.0) * 0.4 * sun_visibility * (0.35 + 0.65 * params.day);
+        let disc =
+            smoothstep(0.999, 0.9997, sun_amount) * 1.2 * sun_visibility;
+        color = add3(color, [1.0, 0.82, 0.55], glow);
+        color = add3(color, [1.0, 0.96, 0.85], disc);
+    }
+
+    // Moon glow and disc at night, opposite the sun.
+    if params.night > 0.0 {
+        let moon_amount = dir.dot(-params.sun_dir).max(0.0);
+        let halo = moon_amount.powf(64.0) * 0.18 * params.night;
+        let disc = smoothstep(0.999, 0.9996, moon_amount) * 0.9 * params.night;
+        color = add3(color, [0.65, 0.75, 1.0], halo);
+        color = add3(color, [0.85, 0.9, 1.0], disc);
+
+        // Blocky stars above the horizon.
+        let star = star_brightness(dir) * params.night * smoothstep(0.02, 0.22, dir.y);
+        color = add3(color, [0.95, 0.97, 1.0], star);
+    }
+
+    clamp3(color)
+}
+
+/// Map a cubemap face (`+X, -X, +Y, -Y, +Z, -Z`) and face UV (`0..1`,
+/// top-left origin) to a world direction.
+pub fn cubemap_direction(face: u32, u: f32, v: f32) -> Vec3 {
+    let x = 2.0 * u - 1.0;
+    let y = 2.0 * v - 1.0;
+    let dir = match face {
+        0 => Vec3::new(1.0, -y, -x),  // +X
+        1 => Vec3::new(-1.0, -y, x),  // -X
+        2 => Vec3::new(x, 1.0, y),    // +Y
+        3 => Vec3::new(x, -1.0, -y),  // -Y
+        4 => Vec3::new(x, -y, 1.0),   // +Z
+        _ => Vec3::new(-x, -y, -1.0), // -Z
+    };
+    dir.normalize_or_zero()
+}
+
+/// Write all six cubemap faces into `data` (`size * size * 6 * 4` bytes,
+/// faces stacked vertically in cubemap layer order).
+pub fn write_sky_pixels(data: &mut [u8], size: u32, params: &SkyParams) {
+    let size = size.max(1);
+    let expected = (size * size * 6 * 4) as usize;
+    if data.len() < expected {
+        return;
+    }
+    for face in 0..6u32 {
+        for y in 0..size {
+            let v = (y as f32 + 0.5) / size as f32;
+            for x in 0..size {
+                let u = (x as f32 + 0.5) / size as f32;
+                let color = sky_color(cubemap_direction(face, u, v), params);
+                let offset = (((face * size + y) * size + x) * 4) as usize;
+                data[offset] = (color[0] * 255.0 + 0.5) as u8;
+                data[offset + 1] = (color[1] * 255.0 + 0.5) as u8;
+                data[offset + 2] = (color[2] * 255.0 + 0.5) as u8;
+                data[offset + 3] = 255;
+            }
+        }
+    }
+}
+
+/// Build the procedural skybox cubemap image.
+pub fn build_sky_image(face_size: u32, params: &SkyParams) -> Image {
+    let face_size = face_size.max(1);
+    let mut data = vec![0u8; (face_size * face_size * 6 * 4) as usize];
+    write_sky_pixels(&mut data, face_size, params);
+
+    let mut image = Image::new(
+        Extent3d {
+            width: face_size,
+            height: face_size * 6,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image
+        .reinterpret_stacked_2d_as_array(6)
+        .expect("sky cubemap has 6 stacked faces");
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::Cube),
+        ..default()
+    });
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        address_mode_w: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
+/// Marker for the shadow-casting sun light.
+#[derive(Component, Debug)]
+pub struct Sun;
+
+/// Marker for the non-shadow-casting night light.
+#[derive(Component, Debug)]
+pub struct Moon;
+
+/// Runtime-generated cubemap shared by all cameras' `Skybox`.
+#[derive(Resource, Debug)]
+struct SkyImage {
+    handle: Handle<Image>,
+    face_size: u32,
+    timer: f32,
+    last: Option<SkyParams>,
+}
 
 pub struct LightingPlugin;
 
 impl Plugin for LightingPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.72, 0.82, 1.0),
-            brightness: 320.0,
-            ..default()
-        })
-        .add_systems(Startup, spawn_sun);
+        app.init_resource::<Lighting>()
+            .init_resource::<GlobalAmbientLight>()
+            .add_systems(Startup, (setup_celestial_lights, setup_sky_image))
+            .add_systems(Update, apply_lighting.in_set(GameSet::Lighting));
     }
 }
 
-fn spawn_sun(mut commands: Commands) {
+fn setup_celestial_lights(mut commands: Commands) {
+    commands.insert_resource(DirectionalLightShadowMap {
+        size: QualityPreset::Medium.shadow_map_size(),
+    });
+
     commands.spawn((
         Name::new("Sun"),
+        Sun,
         DirectionalLight {
-            color: Color::srgb(1.0, 0.96, 0.88),
-            illuminance: 14_000.0,
+            color: Color::WHITE,
+            illuminance: SUN_MAX_ILLUMINANCE,
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::from_xyz(0.0, 40.0, 0.0).looking_at(Vec3::new(-18.0, 0.0, -12.0), Vec3::Y),
+        Transform::from_xyz(20.0, 50.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
         CascadeShadowConfigBuilder {
-            first_cascade_far_bound: 12.0,
-            maximum_distance: 90.0,
+            num_cascades: QualityPreset::Medium.shadow_cascades(),
+            minimum_distance: 0.1,
+            first_cascade_far_bound: QualityPreset::Medium.first_cascade_far_bound(),
+            maximum_distance: QualityPreset::Medium.shadow_distance(),
             ..default()
         }
         .build(),
     ));
+
+    commands.spawn((
+        Name::new("Moon"),
+        Moon,
+        DirectionalLight {
+            color: Color::srgb(0.55, 0.68, 1.0),
+            illuminance: 0.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-20.0, 50.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+
+fn setup_sky_image(
+    mut commands: Commands,
+    lighting: Res<Lighting>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let params = sky_params(lighting.clock_time);
+    let face_size = lighting.quality.sky_face_size();
+    let handle = images.add(build_sky_image(face_size, &params));
+    commands.insert_resource(SkyImage {
+        handle,
+        face_size,
+        timer: 0.0,
+        last: Some(params),
+    });
+}
+
+/// Apply the [`Lighting`] resource to the sun, moon, sky, fog, bloom and
+/// quality resources every frame.
+#[allow(clippy::too_many_arguments)]
+fn apply_lighting(
+    virtual_time: Res<Time<Virtual>>,
+    real_time: Res<Time>,
+    mut lighting: ResMut<Lighting>,
+    mut images: ResMut<Assets<Image>>,
+    mut sky_image: ResMut<SkyImage>,
+    mut shadow_map: ResMut<DirectionalLightShadowMap>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+    mut clear_color: ResMut<ClearColor>,
+    mut last_quality: Local<Option<QualityPreset>>,
+    mut sun_query: Query<
+        (&mut DirectionalLight, &mut Transform, &mut CascadeShadowConfig),
+        (With<Sun>, Without<Moon>, Without<MainCamera>),
+    >,
+    mut moon_query: Query<
+        (&mut DirectionalLight, &mut Transform),
+        (With<Moon>, Without<Sun>, Without<MainCamera>),
+    >,
+    mut camera_query: Query<
+        (Entity, &mut Skybox, &mut DistanceFog, Option<&mut Bloom>, &mut Msaa),
+        (With<MainCamera>, Without<Sun>, Without<Moon>),
+    >,
+    mut commands: Commands,
+) {
+    // Advance the day/night cycle on virtual time (pauses with the game).
+    let dt = virtual_time.delta_secs();
+    if lighting.day_cycle_hours_per_second != 0.0 && dt > 0.0 {
+        lighting.clock_time =
+            (lighting.clock_time + dt * lighting.day_cycle_hours_per_second).rem_euclid(24.0);
+    }
+
+    let params = sky_params(lighting.clock_time);
+    let brightness = lighting.brightness.max(0.0);
+    let quality = lighting.quality;
+
+    // Quality changes are rare; apply the expensive resource changes once.
+    let quality_changed = *last_quality != Some(quality);
+    if quality_changed {
+        *last_quality = Some(quality);
+        let shadow_size = quality.shadow_map_size();
+        if shadow_map.size != shadow_size {
+            shadow_map.size = shadow_size;
+        }
+    }
+
+    // Sun.
+    if let Ok((mut light, mut transform, mut cascade)) = sun_query.single_mut() {
+        light.illuminance = SUN_MAX_ILLUMINANCE * params.day * brightness;
+        let [r, g, b] = sun_color(params.twilight);
+        light.color = Color::srgb(r, g, b);
+        light.shadow_maps_enabled = params.day > 0.01;
+        let dir = params.sun_dir.normalize_or_zero();
+        *transform = Transform::from_translation(dir * 50.0).looking_at(Vec3::ZERO, Vec3::Y);
+        if quality_changed {
+            *cascade = CascadeShadowConfigBuilder {
+                num_cascades: quality.shadow_cascades(),
+                minimum_distance: 0.1,
+                first_cascade_far_bound: quality.first_cascade_far_bound(),
+                maximum_distance: quality.shadow_distance(),
+                ..default()
+            }
+            .build();
+        }
+    }
+
+    // Moon: opposite the sun, visible at night, no shadows.
+    if let Ok((mut light, mut transform)) = moon_query.single_mut() {
+        light.illuminance = MOON_MAX_ILLUMINANCE * params.night * brightness;
+        light.shadow_maps_enabled = false;
+        let moon_dir = (-params.sun_dir).normalize_or_zero();
+        *transform = Transform::from_translation(moon_dir * 50.0).looking_at(Vec3::ZERO, Vec3::Y);
+    }
+
+    // Ambient light.
+    let [ar, ag, ab] = ambient_color(params.day, params.twilight);
+    ambient.color = Color::srgb(ar, ag, ab);
+    ambient.brightness = BASE_AMBIENT_BRIGHTNESS
+        * (0.2 + 0.8 * params.day)
+        * lighting.ambient.max(0.0)
+        * brightness;
+
+    // Procedural sky cubemap. Rebuild immediately when the sky resolution
+    // changes, otherwise refresh on a timer while the time of day moves.
+    let face_size = quality.sky_face_size();
+    let refresh_interval = quality.sky_refresh_interval();
+    sky_image.timer += real_time.delta_secs();
+    if face_size != sky_image.face_size {
+        let image = build_sky_image(face_size, &params);
+        sky_image.handle = images.add(image);
+        sky_image.face_size = face_size;
+        sky_image.timer = 0.0;
+        sky_image.last = Some(params);
+    } else if sky_image.last != Some(params) && sky_image.timer >= refresh_interval {
+        if let Some(mut image) = images.get_mut(&sky_image.handle)
+            && let Some(data) = image.data.as_mut()
+        {
+            write_sky_pixels(data, face_size, &params);
+        }
+        sky_image.timer = 0.0;
+        sky_image.last = Some(params);
+    }
+
+    let horizon = horizon_color(&params);
+    let fog_color = Color::srgb(horizon[0], horizon[1], horizon[2]);
+    clear_color.0 = fog_color;
+
+    // Camera-bound atmosphere: skybox, fog, bloom, MSAA.
+    if let Ok((entity, mut skybox, mut fog, bloom, mut msaa)) = camera_query.single_mut() {
+        if skybox.image.as_ref() != Some(&sky_image.handle) {
+            skybox.image = Some(sky_image.handle.clone());
+        }
+        skybox.brightness = SKYBOX_BASE_BRIGHTNESS * (0.18 + 0.82 * params.day) * brightness;
+        skybox.rotation = Quat::IDENTITY;
+
+        fog.color = fog_color;
+        fog.falloff = FogFalloff::Exponential {
+            density: lighting.fog.clamp(0.0, 1.0) * FOG_DENSITY_PER_UNIT,
+        };
+
+        let bloom_wanted = quality.bloom_enabled() && lighting.bloom > 0.001;
+        let desired_intensity = (lighting.bloom * BLOOM_MAX_INTENSITY).clamp(0.0, BLOOM_MAX_INTENSITY);
+        match bloom {
+            Some(mut active_bloom) => {
+                if bloom_wanted {
+                    if active_bloom.intensity != desired_intensity {
+                        active_bloom.intensity = desired_intensity;
+                    }
+                } else {
+                    commands.entity(entity).remove::<Bloom>();
+                }
+            }
+            None => {
+                if bloom_wanted {
+                    commands.entity(entity).insert(Bloom {
+                        intensity: desired_intensity,
+                        ..Bloom::NATURAL
+                    });
+                }
+            }
+        }
+
+        let target_msaa = quality.msaa();
+        if msaa.samples() != target_msaa.samples() {
+            *msaa = target_msaa;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sun_rises_east_and_sets_west() {
+        let noon = sun_direction(12.0);
+        assert!(noon.y > 0.9, "noon sun should be high: {noon:?}");
+        let midnight = sun_direction(0.0);
+        assert!(midnight.y < -0.9, "midnight sun should be below: {midnight:?}");
+
+        let sunrise = sun_direction(6.0);
+        assert!(sunrise.y.abs() < 1e-5);
+        assert!(sunrise.x > 0.9, "sunrise should be east (+X): {sunrise:?}");
+        let sunset = sun_direction(18.0);
+        assert!(sunset.y.abs() < 1e-5);
+        assert!(sunset.x < -0.9, "sunset should be west (-X): {sunset:?}");
+
+        // Wrapping: 26:00 == 2:00.
+        assert!((sun_direction(26.0) - sun_direction(2.0)).length() < 1e-5);
+        assert!((sun_direction(12.0).length() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn day_twilight_and_night_factors() {
+        let noon = sky_params(12.0);
+        assert!((noon.day - 1.0).abs() < 1e-4);
+        assert!(noon.twilight < 1e-4);
+        assert!(noon.night < 1e-4);
+
+        let midnight = sky_params(0.0);
+        assert!(midnight.day < 1e-4);
+        assert!(midnight.twilight < 1e-4);
+        assert!((midnight.night - 1.0).abs() < 1e-4);
+
+        let sunrise = sky_params(6.0);
+        assert!(sunrise.day > 0.2 && sunrise.day < 0.6);
+        assert!(sunrise.twilight > 0.8);
+        assert!(sunrise.night < 0.2);
+
+        let afternoon = sky_params(17.5);
+        assert!(afternoon.twilight > 0.3, "17:30 should have sunset glow");
+    }
+
+    #[test]
+    fn quality_presets_scale_and_cycle() {
+        assert_eq!(QualityPreset::Low.cycle(), QualityPreset::Medium);
+        assert_eq!(QualityPreset::Medium.cycle(), QualityPreset::High);
+        assert_eq!(QualityPreset::High.cycle(), QualityPreset::Low);
+
+        assert_eq!(QualityPreset::default(), QualityPreset::Medium);
+
+        let low = QualityPreset::Low;
+        let medium = QualityPreset::Medium;
+        let high = QualityPreset::High;
+        assert!(low.shadow_map_size() < medium.shadow_map_size());
+        assert!(medium.shadow_map_size() < high.shadow_map_size());
+        assert!(low.shadow_cascades() < medium.shadow_cascades());
+        assert!(medium.shadow_cascades() < high.shadow_cascades());
+        assert!(low.shadow_distance() < medium.shadow_distance());
+        assert!(medium.shadow_distance() < high.shadow_distance());
+        assert!(!low.bloom_enabled());
+        assert!(medium.bloom_enabled());
+        assert!(high.bloom_enabled());
+        assert_eq!(low.msaa().samples(), 1);
+        assert_eq!(medium.msaa().samples(), 1);
+        assert_eq!(high.msaa().samples(), 4);
+        assert!(low.sky_face_size() < high.sky_face_size());
+        assert!(low.sky_refresh_interval() > high.sky_refresh_interval());
+        for preset in QualityPreset::ALL {
+            assert!(preset.shadow_map_size().is_power_of_two());
+            assert!(preset.shadow_cascades() >= 1);
+            assert!(preset.sky_face_size() >= 16);
+        }
+    }
+
+    #[test]
+    fn cubemap_faces_center_on_axes() {
+        let expect = |face: u32, axis: Vec3| {
+            let dir = cubemap_direction(face, 0.5, 0.5);
+            assert!(
+                dir.distance(axis) < 1e-5,
+                "face {face}: {dir:?} != {axis:?}"
+            );
+        };
+        expect(0, Vec3::X);
+        expect(1, Vec3::NEG_X);
+        expect(2, Vec3::Y);
+        expect(3, Vec3::NEG_Y);
+        expect(4, Vec3::Z);
+        expect(5, Vec3::NEG_Z);
+    }
+
+    #[test]
+    fn sky_pixels_are_complete_and_day_brighter_than_night() {
+        let size = 8u32;
+        let day = sky_params(12.0);
+        let night = sky_params(0.0);
+
+        let mut day_data = vec![0u8; (size * size * 6 * 4) as usize];
+        let mut night_data = vec![0u8; (size * size * 6 * 4) as usize];
+        write_sky_pixels(&mut day_data, size, &day);
+        write_sky_pixels(&mut night_data, size, &night);
+
+        let total = |data: &[u8]| -> u64 {
+            data.chunks_exact(4).map(|px| px[0] as u64 + px[1] as u64 + px[2] as u64).sum()
+        };
+        assert!(total(&day_data) > total(&night_data) * 2);
+        assert!(day_data.chunks_exact(4).all(|px| px[3] == 255));
+
+        // Upward direction at noon is blue-dominant.
+        let zenith = sky_color(Vec3::Y, &day);
+        assert!(zenith[2] > zenith[0]);
+        let _ = night_data;
+    }
+
+    #[test]
+    fn sky_image_is_a_six_layer_cube() {
+        let params = sky_params(12.0);
+        let image = build_sky_image(16, &params);
+        assert_eq!(image.texture_descriptor.size.width, 16);
+        assert_eq!(image.texture_descriptor.size.height, 16);
+        assert_eq!(image.texture_descriptor.size.depth_or_array_layers, 6);
+        let view = image.texture_view_descriptor.as_ref().expect("view descriptor");
+        assert_eq!(view.dimension, Some(TextureViewDimension::Cube));
+        assert_eq!(image.data.as_ref().map(Vec::len), Some(16 * 16 * 6 * 4));
+    }
+
+    #[test]
+    fn clock_formatting_and_presets() {
+        assert_eq!(format_clock_time(14.0), "14:00");
+        assert_eq!(format_clock_time(6.5), "06:30");
+        assert_eq!(format_clock_time(23.999), "00:00");
+        assert_eq!(format_clock_time(-1.0), "23:00");
+
+        assert_eq!(next_time_preset(14.0), 17.5);
+        assert_eq!(next_time_preset(17.5), 22.0);
+        assert_eq!(next_time_preset(22.0), 6.0);
+        assert_eq!(next_time_preset(6.0), 12.0);
+
+        let lighting = Lighting::default();
+        assert_eq!(lighting.clock_label(), "14:00");
+        assert!(lighting.cycle_enabled());
+        assert!(lighting.clock_time >= 0.0 && lighting.clock_time < 24.0);
+        assert!((0.0..=1.0).contains(&lighting.fog));
+        assert!((0.0..=1.0).contains(&lighting.bloom));
+    }
 }

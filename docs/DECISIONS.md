@@ -44,6 +44,50 @@ Important engineering decisions for `blocky-template`.
 - Limbs swing procedurally while walking on the ground.
 - Health is stored on the player (`Health`) for the HUD and respawn logic.
 
+## Input and camera
+
+- All devices are merged into one `PlayerInput` resource each frame by the
+  `input` module; gameplay only reads that resource.
+- Desktop: WASD/arrows move, Space jumps, hold right mouse button and drag to
+  orbit, mouse wheel zooms.
+- Touch layout is computed from logical window pixels:
+  - dynamic joystick: first touch starting in the left 45% (below the top bar)
+    becomes the joystick, centered where the finger lands;
+  - jump button: fixed circle in the bottom-right corner;
+  - look drag: any touch starting on the right side;
+  - pinch zoom: a second touch on the right side starts a pinch; spreading
+    fingers zooms in, pinching zooms out. If the first look finger lifts, the
+    remaining finger continues as the look drag.
+  - touches starting in the top 8.5% (top bar) never steer or rotate.
+- Look convention: `yaw -= dx * sensitivity` (drag right turns the view right),
+  `pitch += dy * sensitivity` (drag down tilts the camera down toward the
+  player), clamped to -8..75 degrees. Distance 5..48 studs, default 12 studs
+  at a 16 degree pitch. Focus is 1.5 studs above the player's physics origin.
+- The camera snaps instead of smoothly chasing when the player moves more
+  than 12 m in a frame (respawn/template teleport), and its world height is
+  clamped above the floor at 0.3 m.
+
+## Lighting
+
+- `Lighting` resource fields: `clock_time` (hours 0..24, default 14.0),
+  `brightness` (default 1.0), `ambient` (default 1.0), `fog` (0..1, default
+  0.25), `bloom` (0..1, default 0.15), plus `day_cycle_hours_per_second`
+  (default 24h per 10 minutes, 0 freezes) and `quality`.
+- Sun path: rises east (+X) at 6:00, high at 12:00, sets west (-X) at 18:00,
+  with a -0.35 Z tilt so shadows are not axis-aligned. A non-shadow-casting
+  blue moon light takes over at night.
+- Sky is a runtime-generated procedural cubemap (6 faces x face_size, 16/32/64
+  by quality) with a zenith/horizon gradient, sun glow/disc, moon and blocky
+  stars. It is rebuilt immediately when quality changes resolution and
+  refreshed on a timer while time advances (timer uses real time so sky edits
+  still show while paused).
+- Fog is exponential on the camera (`density = fog * 0.012` per meter), color
+  matched to the sky horizon and `ClearColor`. Bloom is a camera component and
+  requires `Hdr`; it is inserted/removed as needed and unavailable on Low.
+- Quality presets: Low (512 shadow, 1 cascade, 35 m, no bloom, MSAA off, 16 px
+  sky), Medium (1024, 2, 60 m, bloom, MSAA off, 32 px), High (2048, 4, 100 m,
+  bloom, MSAA 4x, 64 px). Default is Medium.
+
 ## Android
 
 - `crate-type = ["lib", "cdylib"]`; `src/lib.rs` exposes `#[bevy_main] pub fn
