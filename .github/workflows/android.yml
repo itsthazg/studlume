@@ -105,11 +105,29 @@ jobs:
             echo "No release keystore secret configured; using the debug signing key."
           fi
 
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle', 'android/**/*.toml', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Build APK with Gradle
         working-directory: android
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          attempt=1
+          until ./gradlew assembleRelease --no-daemon --stacktrace; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -gt 3 ]; then
+              exit 1
+            fi
+            echo "Gradle attempt failed; retrying in 30s (attempt $attempt of 3)..."
+            sleep 30
+          done
 
       - name: Collect APK
         run: |
