@@ -4,12 +4,12 @@ plugins {
 
 android {
     namespace 'dev.itsthazg.studlume'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId "dev.itsthazg.studlume"
-        minSdk 31
-        targetSdk 33
+        minSdk 28
+        targetSdk 36
         versionCode 1
         versionName "0.0.1"
         ndk {
@@ -49,8 +49,3 @@ android {
     }
 }
 
-dependencies {
-    implementation libs.games.activity
-    implementation libs.androidx.core
-    implementation libs.androidx.appcompat
-}

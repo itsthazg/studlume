@@ -87,13 +87,13 @@ verification.
 
 ## Android
 
-The Android app (`dev.itsthazg.studlume`, minSdk 31, targetSdk 33) loads
-`libstudlume.so` from a `GameActivity` subclass in
+The Android app (`dev.itsthazg.studlume`, minSdk 28, targetSdk 36) loads
+`libstudlume.so` from a `NativeActivity` subclass in
 `android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`. The
 crate builds as `["lib", "cdylib"]` and `src/lib.rs` exposes
 the engine entry macro on `pub fn main()`, which generates the `android_main` entry point
-that `android-activity` (via the engine's `android-game-activity` feature) calls.
-Startup uses `WinitSettings::mobile()` on Android. Dependencies use
+that the activity glue (via the engine's `android-native-activity` feature) calls.
+Startup uses `WinitSettings::mobile()` on Android.
 The engine pulls in `rustls`/wgpu, so no system TLS library is needed.
 
 The manifest declares no permissions. The game runs fully offline, collects no
@@ -102,23 +102,22 @@ current scope of this build rather than a legal certification.
 
 Releases are built by GitHub Actions (`.github/workflows/android.yml`), which
 runs format/clippy/tests, builds the release `cdylib` for `arm64-v8a` with
-`cargo-ndk`, packages it with Gradle 8.6 / AGP 8.4.0 and
-`androidx.games:games-activity:4.4.0`, and uploads the APK as a workflow
+`cargo-ndk`, packages it with Gradle 8.13 / AGP 8.13.2, and uploads the APK as a workflow
 artifact. Pushing a `v*` tag also creates a GitHub Release with the APK
 attached. To sign release builds with a real key instead of the debug key, add
 the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets.
 
-Building locally needs a JDK 17, the Android SDK (platform 34, build-tools
-34.0.0) and NDK 27.2.12479018:
+Building locally needs a JDK 17, the Android SDK (platform 36, build-tools
+36.0.0) and NDK 27.2.12479018:
 
 ```sh
 cargo install cargo-ndk
 ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018" \
-  cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs build --release --lib
+  cargo ndk -t arm64-v8a -P 28 -o android/app/src/main/jniLibs build --release --lib
 cd android && ./gradlew assembleRelease
 ```
 
 The Termux host used for development has no NDK `libc++_static` archive, so
 `cargo test` cannot link there; the same code links and tests pass in CI. The
-APK is arm64-v8a only and needs Android 12 (API 31) or newer.
+APK is arm64-v8a only and needs Android 9 (API 28) or newer.

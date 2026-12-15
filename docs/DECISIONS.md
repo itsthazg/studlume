@@ -8,7 +8,7 @@ Important engineering decisions for `studlume`.
   The engine requires edition 2024 / Rust 1.97.1; the Termux toolchain is
   rustc/cargo 1.100.1.
 - The engine is built with `default-features = false` and only `3d`, `ui`,
-  `default_font`, `android-game-activity`. This keeps the Android binary
+  `default_font`, `android-native-activity`. This keeps the Android binary
   smaller by leaving out 2D, audio, etc. `3d` and `ui` already pull in
   render, light, post-processing, picking and `ui_widgets`.
 - The physics library is built with `3d`, `parry-f32`, `parallel` (no default features).
@@ -200,14 +200,14 @@ Important engineering decisions for `studlume`.
   settings.
 - Rendering uses `rustls`/wgpu defaults from the engine; no system TLS dependency.
 - Packaging uses a thin Gradle project in
-  `android/` (Gradle 8.6, AGP 8.4.0, compileSdk 34, minSdk 31, targetSdk 33,
-  arm64-v8a only) whose `MainActivity` extends `GameActivity` from
-  `androidx.games:games-activity:4.4.0`. Gaming Activity needs API 31+, which
-  sets the minimum SDK. The application id is `dev.itsthazg.studlume`
-  and the native library name is `studlume`, matching the cdylib
-  target and the `android.app.lib_name` manifest entry.
+  `android/` (Gradle 8.13, AGP 8.13.2, compileSdk 36, minSdk 28, targetSdk 36,
+  arm64-v8a only) whose `MainActivity` extends the platform `NativeActivity`.
+  The native-activity glue path supports API 28, which sets the minimum SDK;
+  no third-party Java dependencies are packaged. The application id is
+  `dev.itsthazg.studlume` and the native library name is `studlume`, matching
+  the cdylib target and the `android.app.lib_name` manifest entry.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
-  `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK
+  `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*` publishes
   a GitHub Release with the APK attached. Release signing uses the debug key
   unless the keystore secrets are configured, and the signing inputs are read

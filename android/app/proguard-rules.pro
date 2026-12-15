@@ -1,1 +1,1 @@
-# The Java surface is a single GameActivity subclass; no reflection is used.
+# The Java surface is a single NativeActivity subclass; no reflection is used.
