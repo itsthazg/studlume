@@ -63,6 +63,8 @@ src/
                     baseplate.rs, flat_terrain.rs, obby.rs
   ui/               HUD (top bar, chat, player list, health, hotbar), pause
                     menu, touch overlay and button styling/observers
+android/            Gradle project that packages libblocky_template.so
+.github/workflows/  CI jobs for checks and the Android APK release build
 docs/DECISIONS.md   Engineering decisions for each phase
 ```
 
@@ -84,18 +86,40 @@ cargo run --release
 On a headless device (no display) use `cargo check` / `cargo test` for
 verification.
 
-## Android notes
+## Android
 
-- The crate builds as `["lib", "cdylib"]` and `src/lib.rs` exposes
-  `#[bevy_main] pub fn main()`; the `lib` target is what the Android packaging
-  step loads.
-- Bevy enables the `android-game-activity` feature, uses `WinitSettings::mobile()`
-  on Android and disables MSAA by default (lighting quality presets can still
-  change render settings).
-- Dependencies use `rustls`/Bevy's default wgpu backend; OpenSSL is not needed.
-- This repository does not include an Android Gradle project or prebuilt APK.
-  To package an APK/AAB, build it for `aarch64-linux-android` (or another
-  Android target) with the Android NDK and wrap the resulting
-  `libblocky_template.so` in a Gradle project following Bevy's Android
-  packaging guide. The host used during development is Termux on Android, so
-  APK packaging was not performed here.
+The Android app (`dev.itsthazg.blockytemplate`, minSdk 31, targetSdk 33) loads
+`libblocky_template.so` from a `GameActivity` subclass in
+`android/app/src/main/java/dev/itsthazg/blockytemplate/MainActivity.java`. The
+crate builds as `["lib", "cdylib"]` and `src/lib.rs` exposes
+`#[bevy_main] pub fn main()`, which generates the `android_main` entry point
+that `android-activity` (via Bevy's `android-game-activity` feature) calls.
+Startup uses `WinitSettings::mobile()` on Android. Dependencies use
+`rustls`/wgpu from Bevy, so OpenSSL is not needed.
+
+The manifest declares no permissions. The game runs fully offline, collects no
+personal data, and has no accounts, ads, or purchases; treat that as the
+current scope of this build rather than a legal certification.
+
+Releases are built by GitHub Actions (`.github/workflows/android.yml`), which
+runs format/clippy/tests, builds the release `cdylib` for `arm64-v8a` with
+`cargo-ndk`, packages it with Gradle 8.6 / AGP 8.4.0 and
+`androidx.games:games-activity:4.4.0`, and uploads the APK as a workflow
+artifact. Pushing a `v*` tag also creates a GitHub Release with the APK
+attached. To sign release builds with a real key instead of the debug key, add
+the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets.
+
+Building locally needs a JDK 17, the Android SDK (platform 34, build-tools
+34.0.0) and NDK 27.2.12479018:
+
+```sh
+cargo install cargo-ndk
+ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018" \
+  cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs build --release --lib
+cd android && ./gradlew assembleRelease
+```
+
+The Termux host used for development has no NDK `libc++_static` archive, so
+`cargo test` cannot link there; the same code links and tests pass in CI. The
+APK is arm64-v8a only and needs Android 12 (API 31) or newer.

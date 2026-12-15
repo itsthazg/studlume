@@ -201,3 +201,17 @@ Important engineering decisions for `blocky-template`.
   Android by default; the lighting quality preset can override render
   settings.
 - Rendering uses `rustls`/wgpu defaults from Bevy; no OpenSSL dependency.
+- Packaging follows the Bevy 0.20.1 mobile example: a thin Gradle project in
+  `android/` (Gradle 8.6, AGP 8.4.0, compileSdk 34, minSdk 31, targetSdk 33,
+  arm64-v8a only) whose `MainActivity` extends `GameActivity` from
+  `androidx.games:games-activity:4.4.0`. Gaming Activity needs API 31+, which
+  sets the minimum SDK. The application id is `dev.itsthazg.blockytemplate`
+  and the native library name is `blocky_template`, matching the cdylib
+  target and the `android.app.lib_name` manifest entry.
+- CI (`.github/workflows/android.yml`) builds the cdylib with
+  `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK
+  27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*` publishes
+  a GitHub Release with the APK attached. Release signing uses the debug key
+  unless the keystore secrets are configured, and the signing inputs are read
+  from environment variables in `android/app/build.gradle`. No keystore is
+  committed to the repository.

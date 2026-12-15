@@ -1,0 +1,54 @@
+plugins {
+    alias(libs.plugins.android.application)
+}
+
+android {
+    namespace 'dev.itsthazg.blockytemplate'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "dev.itsthazg.blockytemplate"
+        minSdk 31
+        targetSdk 33
+        versionCode 1
+        versionName "0.1.0"
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    signingConfigs {
+        release {
+            def keystorePath = System.getenv("BLOCKY_KEYSTORE_FILE")
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword System.getenv("BLOCKY_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("BLOCKY_KEY_ALIAS")
+                keyPassword System.getenv("BLOCKY_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // CI can inject a real release keystore through environment variables.
+            // Without one, fall back to the debug signing key so the APK stays installable.
+            if (System.getenv("BLOCKY_KEYSTORE_FILE")) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation libs.games.activity
+}
