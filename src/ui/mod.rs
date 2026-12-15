@@ -1,4 +1,4 @@
-//! Roblox-style user interface:
+//! Blocky user interface:
 //! - HUD while [`AppState::Playing`]: top bar with menu button, current world
 //!   title and clock chip, chat box, player list, health bar and a 4-slot
 //!   hotbar ([`hud`]);

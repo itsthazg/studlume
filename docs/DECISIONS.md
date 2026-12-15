@@ -18,7 +18,7 @@ Important engineering decisions for `blocky-template`.
 
 ## Units
 
-- Roblox design units are **studs**; the simulation runs in **meters**
+- Template design units are **studs**; the simulation runs in **meters**
   (1 stud = 0.28 m) so Bevy's lighting, physics and shadows use sane scales.
 - `constants.rs` is the only place studs are converted.
   - `WalkSpeed = 16 studs/s` -> `4.48 m/s`
@@ -35,8 +35,7 @@ Important engineering decisions for `blocky-template`.
   details.
 - The physics root is an Avian dynamic body with a cuboid collider sized to
   the full R6 box, locked rotations, zero friction and zero restitution.
-  Movement uses velocity control (no forces), which gives crisp Roblox-like
-  stops and starts.
+  Movement uses velocity control (no forces), which gives crisp stops and starts.
 - Ground detection is a downward `ShapeCaster` + `ShapeHits` probe with a
   small upward-velocity guard to avoid re-jumping while leaving the ground.
 - The visual model is a child entity whose yaw smoothly turns toward

@@ -1,13 +1,13 @@
-//! Blocky Template: a Roblox Studio style 3D template experience built on
+//! Blocky Template: a blocky 3D template experience built on
 //! Bevy 0.20 and Avian 3D, targeting Android (and desktop for development).
 //!
 //! Module layout:
-//! - [`constants`]: studs-to-meters conversion and Roblox defaults
+//! - [`constants`]: studs-to-meters conversion and template defaults
 //! - [`player`]: R6 avatar, physics body and movement
 //! - [`camera`]: third-person orbit camera
 //! - [`input`]: touch and keyboard/mouse input
 //! - [`lighting`]: sun, sky, fog, bloom and day/night cycle
-//! - [`ui`]: Roblox-style HUD, pause menu and touch overlay
+//! - [`ui`]: Blocky HUD, pause menu and touch overlay
 //! - [`templates`]: template registry and world builders
 
 pub mod camera;

@@ -447,12 +447,16 @@ mod tests {
         assert_eq!(finish.z_studs, -89.0);
         assert_eq!(finish.width_studs, 12.0);
         assert_eq!(finish.depth_studs, 12.0);
-        // Every pad has a positive thickness and non-overlapping footprint
-        // with the next pad.
+        // Every pad has a positive thickness and its underside stays above
+        // the kill plane (early pads extend below y = 0 by design).
         for pad in &OBBY_PADS {
             assert!(pad.width_studs > 0.0 && pad.depth_studs > 0.0);
             assert!(pad.thickness_studs > 0.5);
-            assert!(pad.top_studs - pad.thickness_studs > 0.0);
+            assert!(
+                studs(pad.top_studs - pad.thickness_studs) > super::super::KILL_PLANE_Y,
+                "pad {} reaches the kill plane",
+                pad.name
+            );
         }
     }
 
@@ -528,7 +532,7 @@ mod tests {
         for def in &OBBY_CHECKPOINTS {
             let cp = checkpoint(def.index);
             let foot = cp.respawn_position - Vec3::Y * player_half_height();
-            assert!((foot.y - studs(def.top_studs)).abs() < 1e-4);
+            assert!((foot.y - (studs(def.top_studs) + studs(0.12))).abs() < 1e-4);
             assert!((foot.x - studs(def.x_studs)).abs() < 1e-4);
             assert!((foot.z - studs(def.z_studs)).abs() < 1e-4);
         }

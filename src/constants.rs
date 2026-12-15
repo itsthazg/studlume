@@ -1,6 +1,6 @@
-//! Shared Roblox-style world constants.
+//! Shared world constants.
 //!
-//! Roblox uses *studs* as its design unit. The whole simulation runs in meters
+//! This project uses *studs* as its design unit. The whole simulation runs in meters
 //! (so Bevy, Avian and the renderer agree on scale), and this module is the one
 //! place where studs are converted to meters.
 //!
@@ -85,7 +85,7 @@ mod tests {
     }
 
     #[test]
-    fn gravity_and_jump_match_roblox_defaults() {
+    fn gravity_and_jump_match_template_defaults() {
         assert!((GRAVITY - 54.936).abs() < 1e-4);
         assert!((GRAVITY_STUDS_PER_SEC2 - 196.2).abs() < 1e-5);
         assert!((JUMP_HEIGHT - 2.016).abs() < 1e-5);

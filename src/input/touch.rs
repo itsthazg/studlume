@@ -348,9 +348,10 @@ mod tests {
         let landscape = TouchLayout::from_window(1280.0, 720.0);
         let portrait = TouchLayout::from_window(400.0, 800.0);
 
-        // Landscape is limited by height, portrait by width.
+        // Landscape is limited by height. Portrait hits the minimum radius
+        // clamp because 400 * JOYSTICK_RADIUS_FRACTION is below the minimum.
         assert!((landscape.joystick_radius - 720.0 * JOYSTICK_RADIUS_FRACTION).abs() < 1e-3);
-        assert!((portrait.joystick_radius - 400.0 * JOYSTICK_RADIUS_FRACTION).abs() < 1e-3);
+        assert!((portrait.joystick_radius - JOYSTICK_MIN_RADIUS).abs() < 1e-3);
         assert!(landscape.joystick_idle_center.x < landscape.split_x);
         assert!(landscape.jump_center.x > landscape.split_x);
         assert!(portrait.joystick_radius >= JOYSTICK_MIN_RADIUS);

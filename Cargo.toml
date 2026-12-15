@@ -3,7 +3,7 @@ name = "blocky-template"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.97.1"
-description = "A Roblox Studio template experience built with Bevy 3D and Avian physics, targeting Android."
+description = "A blocky sandbox template game built with Bevy 3D and Avian physics, targeting Android."
 license = "MIT OR Apache-2.0"
 publish = false
 

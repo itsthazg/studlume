@@ -1,27 +1,26 @@
 # Blocky Template
 
-A Roblox Studio–style template experience written from scratch in Rust with
-[Bevy 0.20.1](https://bevyengine.org/) (3D + UI) and
-[Avian 3D 0.8.0](https://github.com/Jondolf/avian) physics, targeting Android
+A blocky sandbox template experience written from scratch in Rust with
+Bevy 0.20.1 (3D + UI) and Avian 3D 0.8.0 physics, targeting Android
 (and desktop for development).
 
 Everything in the world is procedural: meshes are built from primitives,
 materials are solid colors or runtime-generated grid textures and skybox
-cubemaps, and the UI uses Bevy's built-in font. No Mojang/asset files are
+cubemaps, and the UI uses Bevy's built-in font. No external asset files are
 bundled or downloaded.
 
 ## Features
 
 - **R6 blocky character** built from six boxed parts with a procedural walk
   swing, Avian dynamic body with locked rotation, velocity-based controller.
-- **Roblox units**: 1 stud = 0.28 m, `WalkSpeed = 16 studs/s` (4.48 m/s),
+- **Template units**: 1 stud = 0.28 m, `WalkSpeed = 16 studs/s` (4.48 m/s),
   gravity `196.2 studs/s²` (54.936 m/s²), `JumpHeight = 7.2 studs` (2.016 m).
 - **Third-person orbit camera**: FOV 70°, drag to look, wheel/pinch to zoom,
   5–48 stud range with smooth follow and snap-on-teleport.
 - **Lighting**: directional sun with shadows + night moon light, procedural
   dynamic skybox with sun/moon/stars, distance fog, HDR bloom, day/night cycle
   and Low/Medium/High quality presets.
-- **Roblox-style UI**: top bar (menu button, world title, clock), chat box,
+- **Blocky UI**: top bar (menu button, world title, clock), chat box,
   player list, health bar, 4-slot hotbar, touch joystick/jump overlay, and a
   pause menu with Resume / Reset Character / Leave, world picker and lighting
   controls.
@@ -53,7 +52,7 @@ reached. Flags turn from amber to green when their checkpoint is reached.
 src/
   lib.rs            App state, GameSet ordering, plugin wiring, #[bevy_main]
   main.rs           Desktop binary entry (calls blocky_template::main)
-  constants.rs      Stud-to-meter conversion and Roblox defaults
+  constants.rs      Stud-to-meter conversion and template defaults
   player/           R6 avatar, Avian body, movement, animation, health, respawn
   camera/           Third-person orbit camera and SnapCamera
   input/            Unified PlayerInput; keyboard/mouse + touch gesture modules

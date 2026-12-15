@@ -1,4 +1,4 @@
-//! Roblox-style third-person orbit camera.
+//! Third-person orbit camera.
 //!
 //! The camera orbits a smoothed focus point above the player. Yaw and pitch
 //! are driven by [`PlayerInput::look_delta`] (right-side touch drag on mobile,

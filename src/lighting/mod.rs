@@ -174,7 +174,7 @@ pub struct Lighting {
 impl Default for Lighting {
     fn default() -> Self {
         Self {
-            // Mid-afternoon, close to the Roblox Studio default.
+            // Mid-afternoon, close to the template default.
             clock_time: 14.0,
             brightness: 1.0,
             ambient: 1.0,
