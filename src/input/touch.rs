@@ -71,8 +71,7 @@ impl TouchLayout {
 
         let joystick_radius =
             (min_dim * JOYSTICK_RADIUS_FRACTION).clamp(JOYSTICK_MIN_RADIUS, JOYSTICK_MAX_RADIUS);
-        let jump_radius =
-            (min_dim * JUMP_RADIUS_FRACTION).clamp(JUMP_MIN_RADIUS, JUMP_MAX_RADIUS);
+        let jump_radius = (min_dim * JUMP_RADIUS_FRACTION).clamp(JUMP_MIN_RADIUS, JUMP_MAX_RADIUS);
         let jump_margin = (min_dim * JUMP_MARGIN_FRACTION).max(12.0);
 
         Self {
@@ -174,8 +173,9 @@ impl TouchControls {
     /// Clamped offset of the joystick knob from its base center, in pixels.
     pub fn joystick_knob_offset(&self) -> Vec2 {
         match self.joystick {
-            Some(joystick) => (joystick.current - joystick.origin)
-                .clamp_length_max(self.layout.joystick_radius),
+            Some(joystick) => {
+                (joystick.current - joystick.origin).clamp_length_max(self.layout.joystick_radius)
+            }
             None => Vec2::ZERO,
         }
     }
@@ -289,7 +289,9 @@ pub fn apply_touch_input(
             // Second finger on the right side: pinch zoom.
             controls.pinch_touch = Some(id);
             controls.pinch_last_distance = match (
-                controls.look_touch.and_then(|look| touches.get_pressed(look)),
+                controls
+                    .look_touch
+                    .and_then(|look| touches.get_pressed(look)),
                 touches.get_pressed(id),
             ) {
                 (Some(look), Some(second)) => look.position().distance(second.position()),
@@ -299,21 +301,20 @@ pub fn apply_touch_input(
     }
 
     // 3. Joystick axis from the active movement touch.
-    if let Some(joystick) = controls.joystick.as_mut() {
-        if let Some(touch) = touches.get_pressed(joystick.id) {
-            joystick.current = touch.position();
-        }
+    if let Some(joystick) = controls.joystick.as_mut()
+        && let Some(touch) = touches.get_pressed(joystick.id)
+    {
+        joystick.current = touch.position();
     }
     if let Some(joystick) = controls.joystick {
-        let clamped = (joystick.current - joystick.origin)
-            .clamp_length_max(layout.joystick_radius)
+        let clamped = (joystick.current - joystick.origin).clamp_length_max(layout.joystick_radius)
             / layout.joystick_radius;
         let magnitude = clamped.length();
         controls.joystick_axis = if magnitude < JOYSTICK_DEAD_ZONE {
             Vec2::ZERO
         } else {
-            let rescaled = ((magnitude - JOYSTICK_DEAD_ZONE) / (1.0 - JOYSTICK_DEAD_ZONE))
-                .clamp(0.0, 1.0);
+            let rescaled =
+                ((magnitude - JOYSTICK_DEAD_ZONE) / (1.0 - JOYSTICK_DEAD_ZONE)).clamp(0.0, 1.0);
             let direction = clamped / magnitude;
             // Screen y grows downward; forward is up.
             Vec2::new(direction.x * rescaled, -direction.y * rescaled)
@@ -322,20 +323,19 @@ pub fn apply_touch_input(
 
     // 4. Look drag or pinch zoom on the right side.
     if let (Some(look_id), Some(pinch_id)) = (controls.look_touch, controls.pinch_touch) {
-        if let (Some(look), Some(second)) = (
-            touches.get_pressed(look_id),
-            touches.get_pressed(pinch_id),
-        ) {
+        if let (Some(look), Some(second)) =
+            (touches.get_pressed(look_id), touches.get_pressed(pinch_id))
+        {
             let distance = look.position().distance(second.position());
             let delta = distance - controls.pinch_last_distance;
             controls.pinch_last_distance = distance;
             // Spreading fingers apart zooms in.
             controls.pinch_zoom_delta += delta * PINCH_ZOOM_GAIN;
         }
-    } else if let Some(look_id) = controls.look_touch {
-        if let Some(touch) = touches.get_pressed(look_id) {
-            controls.look_delta = touch.delta();
-        }
+    } else if let Some(look_id) = controls.look_touch
+        && let Some(touch) = touches.get_pressed(look_id)
+    {
+        controls.look_delta = touch.delta();
     }
 }
 
@@ -371,7 +371,10 @@ mod tests {
         };
         let offset = controls.joystick_knob_offset();
         assert!((offset.length() - layout.joystick_radius).abs() < 1e-4);
-        assert_eq!(controls.joystick_knob_center(), Vec2::new(100.0, 400.0) + offset);
+        assert_eq!(
+            controls.joystick_knob_center(),
+            Vec2::new(100.0, 400.0) + offset
+        );
 
         controls.joystick = None;
         assert_eq!(controls.joystick_base_center(), layout.joystick_idle_center);

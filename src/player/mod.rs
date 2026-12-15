@@ -55,21 +55,25 @@ impl Default for RespawnPoint {
 #[derive(Message, Debug, Clone, Copy, Default)]
 pub struct RespawnPlayer;
 
+type RespawnQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Position,
+        &'static mut Transform,
+        &'static mut LinearVelocity,
+        &'static mut Grounded,
+        &'static mut Health,
+        &'static mut WalkAnimation,
+    ),
+    With<Player>,
+>;
+
 /// Teleport the player back to the current respawn point when requested.
-fn respawn_player(
+pub(crate) fn respawn_player(
     mut requests: MessageReader<RespawnPlayer>,
     respawn_point: Res<RespawnPoint>,
-    mut players: Query<
-        (
-            &mut Position,
-            &mut Transform,
-            &mut LinearVelocity,
-            &mut Grounded,
-            &mut Health,
-            &mut WalkAnimation,
-        ),
-        With<Player>,
-    >,
+    mut players: RespawnQuery,
 ) {
     if requests.read().next().is_none() {
         return;
@@ -331,16 +335,24 @@ fn camera_relative_wish(yaw: f32, axis: Vec2) -> Vec3 {
     Quat::from_rotation_y(yaw) * Vec3::new(axis.x, 0.0, -axis.y)
 }
 
+type MovementQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static PlayerConfig,
+        &'static mut LinearVelocity,
+        &'static mut Grounded,
+    ),
+    (With<Player>, Without<MainCamera>),
+>;
+
 /// Robot-style character controller: camera-relative walk with snappy
 /// acceleration/deceleration and edge-triggered jumping.
 fn player_movement(
     time: Res<Time<Virtual>>,
     input: Res<PlayerInput>,
     camera: Query<&OrbitCamera, With<MainCamera>>,
-    mut players: Query<
-        (&PlayerConfig, &mut LinearVelocity, &mut Grounded),
-        (With<Player>, Without<MainCamera>),
-    >,
+    mut players: MovementQuery,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {

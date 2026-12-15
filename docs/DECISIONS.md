@@ -124,8 +124,74 @@ Important engineering decisions for `blocky-template`.
   (`Pickable::IGNORE`, global z 10), hidden while paused, and hidden on
   desktop until the first touch.
 - Respawn: `RespawnPlayer` message + `RespawnPoint` resource (defaults to the
-  origin spawn position). Templates will move the respawn point when
-  checkpoints are reached.
+  origin spawn position). Templates move the respawn point when an Obby
+  checkpoint is reached.
+
+## Templates
+
+- Templates live in `src/templates/` (`mod.rs` for the registry, shared assets
+  and switching systems; one file per world: `baseplate.rs`, `flat_terrain.rs`,
+  `obby.rs`).
+- `TemplateId { Baseplate, FlatTerrain, Obby }` is the built-in world list.
+  `TemplateDefinition { id, name, description, spawn }` gives menu metadata and
+  spawn position; `TemplateRegistry` lists them in display order and is the
+  single source of truth for names and spawns. Every template spawns at the
+  origin (`stand_on_surface(Vec3::ZERO)`).
+- `CurrentTemplate(TemplateId)` (default Baseplate) is the loaded world.
+  `LoadTemplate(TemplateId)` message requests a switch. At `Startup` the
+  initial template from `CurrentTemplate` is spawned; afterwards
+  `handle_load_template` (in `GameSet::Input`) despawns every `TemplateEntity`
+  (root entities despawn their children recursively), spawns the new world,
+  updates `CurrentTemplate`, `RespawnPoint` and `ObbyProgress`, sends
+  `RespawnPlayer` and `SnapCamera`, and pushes `"Loaded world: {name}"` to chat.
+- `TemplateAssets` is built once via `FromWorld` and shared across switches:
+  grid texture, floor meshes/materials, tree/rock meshes/materials, flag pole
+  and banner meshes, one flag material per checkpoint and one pad mesh/material
+  per obby pad. Nothing is reallocated when switching worlds; flag materials
+  are reset to the unreached color whenever the Obby loads.
+- Every world root (floor, pads, each tree, each rock) is a top-level physics
+  entity carrying `TemplateEntity`; no physics bodies are nested under an
+  empty parent. Visual-only parts (tree canopies, checkpoint flag poles/banners)
+  are children without colliders. Avian scales root colliders by
+  `Transform.scale`, so props use a uniformly scaled root.
+- **Baseplate**: 512 x 20 x 512 studs, top at `y = 0`, gray grid material
+  (`srgb(0.42, 0.44, 0.48)`), static cuboid collider.
+- **Flat Terrain**: 512 x 4 x 512 studs green grid floor, top at `y = 0`,
+  26 blocky trees and 12 rocks placed by a fixed-seed LCG (`flat_terrain_props`)
+  inside +-228 studs, outside a 26-stud spawn-clear radius and at least 10 studs
+  apart. Trees: 1 x 4 x 1 stud trunk collider with three non-colliding canopy
+  boxes; rocks: rotated 2.2 x 1.5 x 1.8 stud cuboid collider sunk slightly into
+  the floor. Scales: trees 0.85..1.3, rocks 0.65..1.35.
+- **Obby**: 10 floating pads along `-Z` (`OBBY_PADS`): start, six stepping
+  pads, Checkpoint 1, Checkpoint 2 and the Finish. Consecutive gaps are at most
+  3.5 studs and rises at most 2 studs with overlapping X footprints, well
+  inside the R6 jump arc. Kill plane `KILL_PLANE_Y = -8.0 m`: falling below it
+  sends `RespawnPlayer` and a chat notice (once per fall, checked after
+  `respawn_player` so a respawned player is not immediately re-killed).
+- Obby checkpoints (`OBBY_CHECKPOINTS`): indices 0 and 1 are pads 2 and 6, index
+  2 is the finish pad. Each checkpoint pad entity carries `ObbyCheckpoint`
+  (surface center, half extents, respawn position, flag material) and a child
+  `CheckpointFlag` pole with a `+X` banner. A checkpoint triggers when the
+  player's feet are within the pad's XZ extents and their height above the
+  surface is within -0.25..+2.25 m (covers a full 7.2-stud jump so leaping over
+  a pad still counts, and rejects passing underneath it).
+- `ObbyProgress` tracks sequential progress through the three checkpoints
+  (including the finish): only `next_index()` can be reached, `try_reach`
+  advances it, and `is_finished()` completes the run. Reaching a checkpoint
+  updates `RespawnPoint`, turns its flag banner green
+  (`srgb(0.28, 0.86, 0.46)` from amber `srgb(0.96, 0.64, 0.16)`) and pushes a
+  chat notice (author `Checkpoint` for 1/2 and 2/2, `Obby` for the finish).
+  Loading a non-Obby world resets progress to 0/0.
+- `SnapCamera` message: `snap_camera` (in `GameSet::Movement`, after
+  `respawn_player`) consumes it, resets yaw to 0, pitch/distance to defaults and
+  places the camera relative to the player's new position immediately, so a
+  template switch does not leave the orbit camera sliding across the map.
+- Pause menu has a `WORLDS` row with one equal-width button per registry entry
+  (`PauseAction::LoadTemplate(TemplateId)` sends `LoadTemplate` and resumes
+  play); the current world is highlighted via `ButtonSelected`. The menu is
+  two-column (actions/hint left, worlds/lighting right, max width 640 px) when
+  window width is at least 640 logical pixels, otherwise a single column (max
+  width 380 px). The HUD top bar mirrors the current template name.
 
 ## Android
 

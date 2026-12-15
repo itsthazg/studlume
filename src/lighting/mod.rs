@@ -16,9 +16,7 @@
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
-    light::{
-        CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, Skybox,
-    },
+    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, Skybox},
     post_process::bloom::Bloom,
     prelude::*,
     render::render_resource::{
@@ -283,7 +281,11 @@ fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 }
 
 fn add3(a: [f32; 3], b: [f32; 3], scale: f32) -> [f32; 3] {
-    [a[0] + b[0] * scale, a[1] + b[1] * scale, a[2] + b[2] * scale]
+    [
+        a[0] + b[0] * scale,
+        a[1] + b[1] * scale,
+        a[2] + b[2] * scale,
+    ]
 }
 
 fn clamp3(a: [f32; 3]) -> [f32; 3] {
@@ -337,8 +339,7 @@ pub fn horizon_color(params: &SkyParams) -> [f32; 3] {
 }
 
 fn hash_cell(x: i32, y: i32, z: i32) -> u32 {
-    let mut h = (x as u32)
-        .wrapping_mul(0x8da6_b343)
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
         ^ (y as u32).wrapping_mul(0xd816_3841)
         ^ (z as u32).wrapping_mul(0xcb1a_b31f);
     h ^= h >> 13;
@@ -355,7 +356,7 @@ fn star_brightness(dir: Vec3) -> f32 {
     let y = (dir.y * scale).floor() as i32;
     let z = (dir.z * scale).floor() as i32;
     let hash = hash_cell(x, y, z);
-    if hash % 83 == 0 {
+    if hash.is_multiple_of(83) {
         0.45 + ((hash >> 8) & 0xff) as f32 / 255.0 * 0.55
     } else {
         0.0
@@ -381,8 +382,7 @@ pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
     let sun_visibility = smoothstep(-0.08, 0.04, params.sun_dir.y);
     if sun_visibility > 0.0 {
         let glow = sun_amount.powf(24.0) * 0.4 * sun_visibility * (0.35 + 0.65 * params.day);
-        let disc =
-            smoothstep(0.999, 0.9997, sun_amount) * 1.2 * sun_visibility;
+        let disc = smoothstep(0.999, 0.9997, sun_amount) * 1.2 * sun_visibility;
         color = add3(color, [1.0, 0.82, 0.55], glow);
         color = add3(color, [1.0, 0.96, 0.85], disc);
     }
@@ -560,6 +560,35 @@ fn setup_sky_image(
     });
 }
 
+type SunQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut DirectionalLight,
+        &'static mut Transform,
+        &'static mut CascadeShadowConfig,
+    ),
+    (With<Sun>, Without<Moon>, Without<MainCamera>),
+>;
+type MoonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut DirectionalLight, &'static mut Transform),
+    (With<Moon>, Without<Sun>, Without<MainCamera>),
+>;
+type LightingCameraQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Skybox,
+        &'static mut DistanceFog,
+        Option<&'static mut Bloom>,
+        &'static mut Msaa,
+    ),
+    (With<MainCamera>, Without<Sun>, Without<Moon>),
+>;
+
 /// Apply the [`Lighting`] resource to the sun, moon, sky, fog, bloom and
 /// quality resources every frame.
 #[allow(clippy::too_many_arguments)]
@@ -573,18 +602,9 @@ fn apply_lighting(
     mut ambient: ResMut<GlobalAmbientLight>,
     mut clear_color: ResMut<ClearColor>,
     mut last_quality: Local<Option<QualityPreset>>,
-    mut sun_query: Query<
-        (&mut DirectionalLight, &mut Transform, &mut CascadeShadowConfig),
-        (With<Sun>, Without<Moon>, Without<MainCamera>),
-    >,
-    mut moon_query: Query<
-        (&mut DirectionalLight, &mut Transform),
-        (With<Moon>, Without<Sun>, Without<MainCamera>),
-    >,
-    mut camera_query: Query<
-        (Entity, &mut Skybox, &mut DistanceFog, Option<&mut Bloom>, &mut Msaa),
-        (With<MainCamera>, Without<Sun>, Without<Moon>),
-    >,
+    mut sun_query: SunQuery,
+    mut moon_query: MoonQuery,
+    mut camera_query: LightingCameraQuery,
     mut commands: Commands,
 ) {
     // Advance the day/night cycle on virtual time (pauses with the game).
@@ -639,10 +659,8 @@ fn apply_lighting(
     // Ambient light.
     let [ar, ag, ab] = ambient_color(params.day, params.twilight);
     ambient.color = Color::srgb(ar, ag, ab);
-    ambient.brightness = BASE_AMBIENT_BRIGHTNESS
-        * (0.2 + 0.8 * params.day)
-        * lighting.ambient.max(0.0)
-        * brightness;
+    ambient.brightness =
+        BASE_AMBIENT_BRIGHTNESS * (0.2 + 0.8 * params.day) * lighting.ambient.max(0.0) * brightness;
 
     // Procedural sky cubemap. Rebuild immediately when the sky resolution
     // changes, otherwise refresh on a timer while the time of day moves.
@@ -683,7 +701,8 @@ fn apply_lighting(
         };
 
         let bloom_wanted = quality.bloom_enabled() && lighting.bloom > 0.001;
-        let desired_intensity = (lighting.bloom * BLOOM_MAX_INTENSITY).clamp(0.0, BLOOM_MAX_INTENSITY);
+        let desired_intensity =
+            (lighting.bloom * BLOOM_MAX_INTENSITY).clamp(0.0, BLOOM_MAX_INTENSITY);
         match bloom {
             Some(mut active_bloom) => {
                 if bloom_wanted {
@@ -720,7 +739,10 @@ mod tests {
         let noon = sun_direction(12.0);
         assert!(noon.y > 0.9, "noon sun should be high: {noon:?}");
         let midnight = sun_direction(0.0);
-        assert!(midnight.y < -0.9, "midnight sun should be below: {midnight:?}");
+        assert!(
+            midnight.y < -0.9,
+            "midnight sun should be below: {midnight:?}"
+        );
 
         let sunrise = sun_direction(6.0);
         assert!(sunrise.y.abs() < 1e-5);
@@ -816,10 +838,14 @@ mod tests {
         write_sky_pixels(&mut night_data, size, &night);
 
         let total = |data: &[u8]| -> u64 {
-            data.chunks_exact(4).map(|px| px[0] as u64 + px[1] as u64 + px[2] as u64).sum()
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|px| px[0] as u64 + px[1] as u64 + px[2] as u64)
+                .sum()
         };
         assert!(total(&day_data) > total(&night_data) * 2);
-        assert!(day_data.chunks_exact(4).all(|px| px[3] == 255));
+        assert!(day_data.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
 
         // Upward direction at noon is blue-dominant.
         let zenith = sky_color(Vec3::Y, &day);
@@ -834,7 +860,10 @@ mod tests {
         assert_eq!(image.texture_descriptor.size.width, 16);
         assert_eq!(image.texture_descriptor.size.height, 16);
         assert_eq!(image.texture_descriptor.size.depth_or_array_layers, 6);
-        let view = image.texture_view_descriptor.as_ref().expect("view descriptor");
+        let view = image
+            .texture_view_descriptor
+            .as_ref()
+            .expect("view descriptor");
         assert_eq!(view.dimension, Some(TextureViewDimension::Cube));
         assert_eq!(image.data.as_ref().map(Vec::len), Some(16 * 16 * 6 * 4));
     }

@@ -6,7 +6,7 @@
 //! paused.
 
 use bevy::{
-    picking::{hover::Hovered, Pickable},
+    picking::{Pickable, hover::Hovered},
     prelude::*,
     ui_widgets::{ActivateOnPress, Button},
     window::PrimaryWindow,
@@ -17,12 +17,13 @@ use crate::{
     input::touch::TouchBlockedZones,
     lighting::Lighting,
     player::{Health, Player},
+    templates::{CurrentTemplate, TemplateRegistry},
 };
 
 use super::{
-    ButtonColors, ButtonSelected, CHAT_HISTORY, ChatLog, COLOR_BORDER_SUBTLE, COLOR_PANEL,
-    COLOR_PANEL_HEADER, COLOR_TEXT, COLOR_TEXT_DIM, HOTBAR_ITEMS, HotbarSelection, PauseAction,
-    TOP_BAR_HEIGHT, chat_author_color, text_node, text_shadow,
+    ButtonColors, ButtonSelected, CHAT_HISTORY, COLOR_BORDER_SUBTLE, COLOR_PANEL,
+    COLOR_PANEL_HEADER, COLOR_TEXT, COLOR_TEXT_DIM, ChatLog, HOTBAR_ITEMS, HotbarSelection,
+    PauseAction, TOP_BAR_HEIGHT, chat_author_color, text_node, text_shadow,
 };
 
 /// Hotbar slot size in logical pixels.
@@ -63,26 +64,32 @@ pub struct HealthValueText;
 pub struct HotbarSlot(pub usize);
 
 /// Spawn the full HUD when gameplay starts.
-pub fn spawn_hud(mut commands: Commands) {
-    commands.spawn((
-        Name::new("HUD"),
-        HudRoot,
-        DespawnOnExit(AppState::Playing),
-        GlobalZIndex(20),
-        Pickable::IGNORE,
-        Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            height: percent(100),
-            ..default()
-        },
-    ))
-    .with_children(|root| {
-        root.spawn(top_bar());
-        root.spawn(chat_box());
-        root.spawn(player_list());
-        root.spawn(bottom_center());
-    });
+pub fn spawn_hud(
+    mut commands: Commands,
+    registry: Res<TemplateRegistry>,
+    current: Res<CurrentTemplate>,
+) {
+    let title = registry.name(current.0).to_owned();
+    commands
+        .spawn((
+            Name::new("HUD"),
+            HudRoot,
+            DespawnOnExit(AppState::Playing),
+            GlobalZIndex(20),
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            root.spawn(top_bar(title));
+            root.spawn(chat_box());
+            root.spawn(player_list());
+            root.spawn(bottom_center());
+        });
 }
 
 fn hamburger_bar() -> impl Bundle {
@@ -131,7 +138,7 @@ fn menu_button() -> impl Bundle {
     )
 }
 
-fn top_bar() -> impl Bundle {
+fn top_bar(title: String) -> impl Bundle {
     (
         Name::new("Top Bar"),
         Pickable::IGNORE,
@@ -163,7 +170,7 @@ fn top_bar() -> impl Bundle {
                     menu_button(),
                     (
                         TopBarTitle,
-                        text_node("Blocky Template", 17.0, COLOR_TEXT),
+                        text_node(title, 17.0, COLOR_TEXT),
                         text_shadow(),
                     ),
                 ],
@@ -258,9 +265,11 @@ fn player_list() -> impl Bundle {
                     ..default()
                 },
                 BackgroundColor(COLOR_PANEL_HEADER),
-                children![(
-                    text_node("PLAYERS  -  1", 10.0, Color::srgba(0.86, 0.89, 0.96, 0.6)),
-                )],
+                children![(text_node(
+                    "PLAYERS  -  1",
+                    10.0,
+                    Color::srgba(0.86, 0.89, 0.96, 0.6)
+                ),)],
             ),
             (
                 Pickable::IGNORE,
@@ -446,10 +455,7 @@ fn hotbar_slot(index: usize) -> impl Bundle {
                 },
                 BackgroundColor(item.color),
             ),
-            (
-                Pickable::IGNORE,
-                text_node(item.name, 10.0, COLOR_TEXT_DIM),
-            ),
+            (Pickable::IGNORE, text_node(item.name, 10.0, COLOR_TEXT_DIM),),
             (
                 Pickable::IGNORE,
                 Node {
@@ -547,13 +553,21 @@ pub fn update_health_bar(
     }
 }
 
+type ChatAuthorQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static ChatLineIndex,
+        &'static mut Text,
+        &'static mut TextColor,
+    ),
+    (With<ChatLineIndex>, Without<ChatLineMessage>),
+>;
+
 /// Mirror the most recent [`ChatLog`] lines into the chat box slots.
 pub fn update_chat_display(
     log: Res<ChatLog>,
-    mut authors: Query<
-        (&ChatLineIndex, &mut Text, &mut TextColor),
-        (With<ChatLineIndex>, Without<ChatLineMessage>),
-    >,
+    mut authors: ChatAuthorQuery,
     mut messages: Query<(&ChatLineIndex, &mut TextSpan), With<ChatLineMessage>>,
 ) {
     let visible = log.recent(CHAT_HISTORY);
@@ -632,6 +646,18 @@ pub fn update_touch_zones(
 pub fn set_top_bar_title(title: &mut Text, name: &str) {
     if title.0 != name {
         title.0 = name.to_owned();
+    }
+}
+
+/// Mirror the current template name into the top bar title.
+pub fn update_top_bar_title(
+    registry: Res<TemplateRegistry>,
+    current: Res<CurrentTemplate>,
+    mut titles: Query<&mut Text, With<TopBarTitle>>,
+) {
+    let name = registry.name(current.0);
+    for mut title in &mut titles {
+        set_top_bar_title(&mut title, name);
     }
 }
 

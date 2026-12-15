@@ -9,6 +9,14 @@ use bevy::{camera::Hdr, light::Skybox, prelude::*, time::Virtual};
 
 use crate::{GameSet, constants::studs, input::PlayerInput, player::Player};
 
+/// Message asking the orbit camera to snap behind the player and reset to the
+/// default yaw, pitch and distance (used when switching templates).
+///
+/// Processed after the player respawn/teleport system so the snap sees the
+/// player's new position.
+#[derive(Message, Debug, Clone, Copy, Default)]
+pub struct SnapCamera;
+
 /// Field of view used by the third-person camera, in degrees.
 pub const CAMERA_FOV_DEGREES: f32 = 70.0;
 
@@ -92,8 +100,15 @@ pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_camera)
-            .add_systems(Update, update_orbit_camera.in_set(GameSet::Camera));
+        app.add_message::<SnapCamera>()
+            .add_systems(Startup, spawn_camera)
+            .add_systems(Update, update_orbit_camera.in_set(GameSet::Camera))
+            .add_systems(
+                Update,
+                snap_camera
+                    .in_set(GameSet::Movement)
+                    .after(crate::player::respawn_player),
+            );
     }
 }
 
@@ -146,11 +161,47 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
+type PlayerTransformQuery<'w, 's> =
+    Query<'w, 's, &'static Transform, (With<Player>, Without<MainCamera>)>;
+type CameraOrbitQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut OrbitCamera, &'static mut Transform),
+    (With<MainCamera>, Without<Player>),
+>;
+
+/// Snap the camera to the default orbit around the player when requested.
+fn snap_camera(
+    mut requests: MessageReader<SnapCamera>,
+    players: PlayerTransformQuery,
+    mut cameras: CameraOrbitQuery,
+) {
+    if requests.read().last().is_none() {
+        return;
+    }
+    let Ok((mut orbit, mut transform)) = cameras.single_mut() else {
+        return;
+    };
+    let Ok(player_transform) = players.single() else {
+        return;
+    };
+
+    orbit.yaw = 0.0;
+    orbit.pitch = DEFAULT_PITCH_DEGREES.to_radians();
+    orbit.target_distance = studs(DEFAULT_DISTANCE_STUDS);
+    orbit.distance = orbit.target_distance;
+    orbit.focus = player_transform.translation + Vec3::Y * studs(FOCUS_HEIGHT_STUDS);
+
+    let mut position = orbit.focus + orbit_offset(orbit.yaw, orbit.pitch, orbit.distance);
+    position.y = position.y.max(MIN_CAMERA_HEIGHT);
+    *transform = Transform::from_translation(position).looking_at(orbit.focus, Vec3::Y);
+}
+
 fn update_orbit_camera(
     time: Res<Time<Virtual>>,
     input: Res<PlayerInput>,
-    players: Query<&Transform, (With<Player>, Without<MainCamera>)>,
-    mut cameras: Query<(&mut OrbitCamera, &mut Transform), (With<MainCamera>, Without<Player>)>,
+    players: PlayerTransformQuery,
+    mut cameras: CameraOrbitQuery,
 ) {
     let Ok((mut orbit, mut transform)) = cameras.single_mut() else {
         return;
@@ -160,10 +211,12 @@ fn update_orbit_camera(
     // Look rotation: drag right turns the view right (yaw decreases),
     // dragging down tilts the camera down toward the player.
     if input.look_delta != Vec2::ZERO {
-        orbit.yaw = (orbit.yaw - input.look_delta.x * LOOK_SENSITIVITY)
-            .rem_euclid(std::f32::consts::TAU);
-        orbit.pitch = (orbit.pitch + input.look_delta.y * LOOK_SENSITIVITY)
-            .clamp(MIN_PITCH_DEGREES.to_radians(), MAX_PITCH_DEGREES.to_radians());
+        orbit.yaw =
+            (orbit.yaw - input.look_delta.x * LOOK_SENSITIVITY).rem_euclid(std::f32::consts::TAU);
+        orbit.pitch = (orbit.pitch + input.look_delta.y * LOOK_SENSITIVITY).clamp(
+            MIN_PITCH_DEGREES.to_radians(),
+            MAX_PITCH_DEGREES.to_radians(),
+        );
     }
 
     // Zoom: positive input zooms in (distance shrinks exponentially).
@@ -242,7 +295,10 @@ mod tests {
         assert!(forward.x > 0.0);
         assert!(forward.z < 0.0);
         // And the right vector stays perpendicular and points mostly +Z.
-        let orbit = OrbitCamera { yaw, ..OrbitCamera::default() };
+        let orbit = OrbitCamera {
+            yaw,
+            ..OrbitCamera::default()
+        };
         assert!(orbit.forward_flat().dot(orbit.right_flat()).abs() < 1e-5);
     }
 }

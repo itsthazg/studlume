@@ -1,25 +1,39 @@
 //! Pause menu shown while [`AppState::Paused`].
 //!
 //! Buttons: Resume, Reset Character (respawns and resumes), Leave (exits the
-//! app), plus lighting settings that cycle the quality preset, jump to the
-//! next time-of-day preset and toggle the automatic day/night cycle. The
-//! menu root carries `DespawnOnExit(AppState::Paused)` so it disappears when
-//! play resumes.
+//! app), a world picker built from [`TemplateRegistry`] (the current template
+//! is highlighted and selecting any entry loads it and resumes play), and
+//! lighting settings that cycle the quality preset, jump to the next
+//! time-of-day preset and toggle the automatic day/night cycle.
+//!
+//! On wide windows (landscape phones, tablets, desktop) the menu uses two
+//! columns so it fits short landscape screens; on narrow (portrait) windows it
+//! stacks into one column. The menu root carries
+//! `DespawnOnExit(AppState::Paused)` so it disappears when play resumes.
 
 use bevy::{
-    picking::{hover::Hovered, Pickable},
+    picking::{Pickable, hover::Hovered},
     prelude::*,
     ui_widgets::{ActivateOnPress, Button},
+    window::PrimaryWindow,
 };
 
 use crate::{
     AppState,
     lighting::Lighting,
+    templates::{CurrentTemplate, TemplateDefinition, TemplateId, TemplateRegistry},
 };
 
-use super::{
-    ButtonColors, PauseAction, COLOR_TEXT, COLOR_TEXT_DIM, text_node,
-};
+use super::{ButtonColors, ButtonSelected, COLOR_TEXT, COLOR_TEXT_DIM, PauseAction, text_node};
+
+/// Minimum logical window width for the two-column pause layout.
+pub const PAUSE_TWO_COLUMN_MIN_WIDTH: f32 = 640.0;
+
+/// Whether the pause menu should lay out in two columns for a window of
+/// `window_width` logical pixels.
+pub fn pause_menu_two_columns(window_width: f32) -> bool {
+    window_width >= PAUSE_TWO_COLUMN_MIN_WIDTH
+}
 
 /// Dynamic value labels inside the pause-menu setting buttons.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,75 +75,137 @@ const DANGER_BUTTON: ButtonColors = ButtonColors::simple(
     Color::srgba(1.0, 1.0, 1.0, 0.18),
 );
 
-/// Spawn the pause menu when the game enters [`AppState::Paused`].
-pub fn spawn_pause_menu(mut commands: Commands, lighting: Res<Lighting>) {
-    let quality_label = lighting.quality.label().to_owned();
-    let time_label = lighting.clock_label();
-    let cycle_label = if lighting.cycle_enabled() {
-        "On".to_owned()
-    } else {
-        "Off".to_owned()
-    };
+/// World buttons: secondary look, with a blue "selected" state for the
+/// template that is currently loaded.
+const WORLD_BUTTON: ButtonColors = ButtonColors::selectable(
+    Color::srgba(1.0, 1.0, 1.0, 0.08),
+    Color::srgba(1.0, 1.0, 1.0, 0.17),
+    Color::srgba(1.0, 1.0, 1.0, 0.25),
+    Color::srgba(0.16, 0.42, 0.82, 0.92),
+    Color::srgba(1.0, 1.0, 1.0, 0.10),
+    Color::srgba(1.0, 1.0, 1.0, 0.26),
+    Color::srgba(1.0, 1.0, 1.0, 0.34),
+    Color::srgb(0.48, 0.72, 1.0),
+);
 
-    commands.spawn((
-        Name::new("Pause Menu"),
-        DespawnOnExit(AppState::Paused),
-        GlobalZIndex(100),
-        Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            height: percent(100),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.62)),
-        children![(
-            Name::new("Pause Panel"),
+struct PauseValues {
+    quality: &'static str,
+    time: String,
+    day_cycle: &'static str,
+}
+
+impl PauseValues {
+    fn read(lighting: &Lighting) -> Self {
+        Self {
+            quality: lighting.quality.label(),
+            time: lighting.clock_label(),
+            day_cycle: if lighting.cycle_enabled() {
+                "On"
+            } else {
+                "Off"
+            },
+        }
+    }
+}
+
+/// Spawn the pause menu when the game enters [`AppState::Paused`].
+pub fn spawn_pause_menu(
+    mut commands: Commands,
+    lighting: Res<Lighting>,
+    registry: Res<TemplateRegistry>,
+    current: Res<CurrentTemplate>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+) {
+    let window_width = windows
+        .single()
+        .map(|window| window.width())
+        .unwrap_or(1280.0);
+    let two_columns = pause_menu_two_columns(window_width);
+    let values = PauseValues::read(&lighting);
+    let current_id = current.0;
+
+    commands
+        .spawn((
+            Name::new("Pause Menu"),
+            DespawnOnExit(AppState::Paused),
+            GlobalZIndex(100),
             Node {
-                width: percent(88),
-                max_width: px(380),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(8),
-                padding: UiRect::all(px(16)),
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(16)),
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(COLOR_MENU_PANEL),
-            BorderColor::all(COLOR_MENU_BORDER),
-            children![
-                menu_header(),
-                action_button("Resume", PauseAction::Resume, PRIMARY_BUTTON),
-                action_button(
-                    "Reset Character",
-                    PauseAction::ResetCharacter,
-                    SECONDARY_BUTTON,
-                ),
-                action_button("Leave", PauseAction::Leave, DANGER_BUTTON),
-                section_header("LIGHTING"),
-                setting_button(
-                    "Quality",
-                    PauseValueLabel::Quality,
-                    quality_label,
-                    PauseAction::CycleQuality,
-                ),
-                setting_button(
-                    "Time of Day",
-                    PauseValueLabel::Time,
-                    time_label,
-                    PauseAction::CycleTime,
-                ),
-                setting_button(
-                    "Day/Night Cycle",
-                    PauseValueLabel::DayCycle,
-                    cycle_label,
-                    PauseAction::ToggleDayCycle,
-                ),
-                controls_hint(),
-            ],
-        )],
-    ));
+            BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.62)),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Name::new("Pause Panel"),
+                Pickable::IGNORE,
+                Node {
+                    width: percent(if two_columns { 92.0 } else { 88.0 }),
+                    max_width: px(if two_columns { 640.0 } else { 380.0 }),
+                    max_height: percent(94.0),
+                    flex_direction: if two_columns {
+                        FlexDirection::Row
+                    } else {
+                        FlexDirection::Column
+                    },
+                    align_items: AlignItems::Stretch,
+                    row_gap: px(8),
+                    column_gap: px(14),
+                    padding: UiRect::all(px(16)),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(16)),
+                    ..default()
+                },
+                BackgroundColor(COLOR_MENU_PANEL),
+                BorderColor::all(COLOR_MENU_BORDER),
+            ))
+            .with_children(|panel| {
+                if two_columns {
+                    panel
+                        .spawn((
+                            Name::new("Pause Column Actions"),
+                            Pickable::IGNORE,
+                            column_node(),
+                        ))
+                        .with_children(|left| {
+                            left.spawn(menu_header());
+                            spawn_actions(left);
+                            left.spawn(controls_hint());
+                        });
+                    panel
+                        .spawn((
+                            Name::new("Pause Column Worlds and Lighting"),
+                            Pickable::IGNORE,
+                            column_node(),
+                        ))
+                        .with_children(|right| {
+                            spawn_worlds_section(right, &registry, current_id);
+                            spawn_lighting_section(right, &values);
+                        });
+                } else {
+                    panel.spawn(menu_header());
+                    spawn_actions(panel);
+                    spawn_worlds_section(panel, &registry, current_id);
+                    spawn_lighting_section(panel, &values);
+                    panel.spawn(controls_hint());
+                }
+            });
+        });
+}
+
+fn column_node() -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        flex_grow: 1.0,
+        flex_basis: px(0),
+        min_width: px(0),
+        row_gap: px(8),
+        ..default()
+    }
 }
 
 fn menu_header() -> impl Bundle {
@@ -148,6 +224,106 @@ fn menu_header() -> impl Bundle {
     )
 }
 
+fn spawn_actions(parent: &mut ChildSpawnerCommands) {
+    parent.spawn(action_button("Resume", PauseAction::Resume, PRIMARY_BUTTON));
+    parent.spawn(action_button(
+        "Reset Character",
+        PauseAction::ResetCharacter,
+        SECONDARY_BUTTON,
+    ));
+    parent.spawn(action_button("Leave", PauseAction::Leave, DANGER_BUTTON));
+}
+
+fn spawn_worlds_section(
+    parent: &mut ChildSpawnerCommands,
+    registry: &TemplateRegistry,
+    current: TemplateId,
+) {
+    parent.spawn(section_header("WORLDS"));
+    parent
+        .spawn((
+            Pickable::IGNORE,
+            Node {
+                width: percent(100),
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6),
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            for definition in registry.definitions() {
+                spawn_world_button(row, definition, definition.id == current);
+            }
+        });
+}
+
+fn spawn_world_button(
+    row: &mut ChildSpawnerCommands,
+    definition: &TemplateDefinition,
+    selected: bool,
+) {
+    let colors = WORLD_BUTTON;
+    let background = if selected {
+        colors.selected.unwrap_or(colors.normal)
+    } else {
+        colors.normal
+    };
+    let border = if selected {
+        colors.border_selected.unwrap_or(colors.border_normal)
+    } else {
+        colors.border_normal
+    };
+
+    let mut button = row.spawn((
+        Name::new(format!("World Button - {}", definition.name)),
+        Button,
+        ActivateOnPress,
+        Hovered::default(),
+        PauseAction::LoadTemplate(definition.id),
+        colors,
+        Node {
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_width: px(0),
+            height: px(38),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            padding: UiRect::horizontal(px(4)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(9)),
+            ..default()
+        },
+        BackgroundColor(background),
+        BorderColor::all(border),
+        children![text_node(definition.name, 12.5, COLOR_TEXT)],
+    ));
+    if selected {
+        button.insert(ButtonSelected);
+    }
+}
+
+fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValues) {
+    parent.spawn(section_header("LIGHTING"));
+    parent.spawn(setting_button(
+        "Quality",
+        PauseValueLabel::Quality,
+        values.quality.to_owned(),
+        PauseAction::CycleQuality,
+    ));
+    parent.spawn(setting_button(
+        "Time of Day",
+        PauseValueLabel::Time,
+        values.time.clone(),
+        PauseAction::CycleTime,
+    ));
+    parent.spawn(setting_button(
+        "Day/Night Cycle",
+        PauseValueLabel::DayCycle,
+        values.day_cycle.to_owned(),
+        PauseAction::ToggleDayCycle,
+    ));
+}
+
 fn action_button(label: &'static str, action: PauseAction, colors: ButtonColors) -> impl Bundle {
     (
         Button,
@@ -157,7 +333,7 @@ fn action_button(label: &'static str, action: PauseAction, colors: ButtonColors)
         colors,
         Node {
             width: percent(100),
-            height: px(44),
+            height: px(42),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             border: UiRect::all(px(1)),
@@ -197,7 +373,7 @@ fn setting_button(
         colors,
         Node {
             width: percent(100),
-            height: px(40),
+            height: px(38),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::SpaceBetween,
@@ -253,5 +429,31 @@ pub fn update_pause_values(
         if text.0 != value {
             text.0 = value;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pause_layout_switches_at_wide_widths() {
+        assert!(!pause_menu_two_columns(393.0));
+        assert!(!pause_menu_two_columns(PAUSE_TWO_COLUMN_MIN_WIDTH - 0.5));
+        assert!(pause_menu_two_columns(PAUSE_TWO_COLUMN_MIN_WIDTH));
+        assert!(pause_menu_two_columns(1280.0));
+    }
+
+    #[test]
+    fn pause_values_reflect_lighting() {
+        let mut lighting = Lighting::default();
+        let values = PauseValues::read(&lighting);
+        assert_eq!(values.quality, lighting.quality.label());
+        assert_eq!(values.time, lighting.clock_label());
+        assert_eq!(values.day_cycle, "On");
+
+        lighting.day_cycle_hours_per_second = 0.0;
+        let values = PauseValues::read(&lighting);
+        assert_eq!(values.day_cycle, "Off");
     }
 }

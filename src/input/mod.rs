@@ -73,6 +73,7 @@ fn clear_input_on_pause(
 pub const WHEEL_LINE_TO_PIXELS: f32 = 60.0;
 
 /// Collect keyboard, mouse and touch input into [`PlayerInput`].
+#[allow(clippy::too_many_arguments)]
 fn gather_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
@@ -84,13 +85,12 @@ fn gather_input(
     mut controls: ResMut<touch::TouchControls>,
     blocked: Res<touch::TouchBlockedZones>,
 ) {
-    let mut next = PlayerInput::default();
-
-    // --- Keyboard: WASD / arrow keys, camera-relative. ---
-    next.move_axis = keyboard_move_axis(&keys);
-
-    // --- Keyboard: jump. ---
-    next.jump_pressed = keys.just_pressed(KeyCode::Space);
+    // --- Keyboard: WASD / arrow keys (camera-relative) and jump. ---
+    let mut next = PlayerInput {
+        move_axis: keyboard_move_axis(&keys),
+        jump_pressed: keys.just_pressed(KeyCode::Space),
+        ..default()
+    };
 
     // --- Mouse: hold right button to orbit the camera. ---
     if mouse_buttons.pressed(MouseButton::Right) {

@@ -1,9 +1,10 @@
 //! Roblox-style user interface:
-//! - HUD while [`AppState::Playing`]: top bar with menu button, chat box,
-//!   player list, health bar and a 4-slot hotbar ([`hud`]);
+//! - HUD while [`AppState::Playing`]: top bar with menu button, current world
+//!   title and clock chip, chat box, player list, health bar and a 4-slot
+//!   hotbar ([`hud`]);
 //! - pause menu while [`AppState::Paused`] with Resume / Reset Character /
-//!   Leave plus lighting controls, with virtual time paused behind it
-//!   ([`pause`]);
+//!   Leave, a world picker backed by the template registry and lighting
+//!   controls, with virtual time paused behind it ([`pause`]);
 //! - a non-interactive touch control overlay ([`touch`]).
 //!
 //! Buttons are headless [`Button`] widgets from `bevy_ui_widgets`. An
@@ -18,7 +19,7 @@ pub mod touch;
 use std::collections::VecDeque;
 
 use bevy::{
-    picking::{hover::Hovered, Pickable},
+    picking::{Pickable, hover::Hovered},
     platform::collections::HashSet,
     prelude::*,
     time::Virtual,
@@ -30,6 +31,7 @@ use crate::{
     AppState, GameSet,
     lighting::{DEFAULT_DAY_CYCLE_SPEED, Lighting, next_time_preset},
     player::RespawnPlayer,
+    templates::{LoadTemplate, TemplateId},
 };
 
 /// Height of the HUD top bar in logical pixels.
@@ -108,7 +110,10 @@ impl Default for ChatLog {
         } else {
             log.push("Tips", "WASD: move | Space: jump | Hold RMB: look");
         }
-        log.push("Tips", "Open the menu (top-left or Esc) for worlds and settings.");
+        log.push(
+            "Tips",
+            "Open the menu (top-left or Esc) for worlds and settings.",
+        );
         log
     }
 }
@@ -284,6 +289,8 @@ pub enum PauseAction {
     Resume,
     /// Respawn at the current respawn point and resume play.
     ResetCharacter,
+    /// Load a template from the registry and resume play.
+    LoadTemplate(TemplateId),
     /// Cycle the lighting quality preset.
     CycleQuality,
     /// Jump to the next time-of-day preset.
@@ -315,17 +322,24 @@ impl Plugin for UiPlugin {
                         hud::hotbar_keys.run_if(in_state(AppState::Playing)),
                         hud::sync_hotbar_selection,
                         hud::update_top_bar_clock,
-                        hud::update_health_bar,
-                        hud::update_chat_display,
-                        hud::update_touch_zones,
-                        touch::update_touch_overlay,
-                        style_buttons,
+                        hud::update_top_bar_title,
                     )
                         .in_set(GameSet::Ui),
                     pause::update_pause_values
                         .in_set(GameSet::Ui)
                         .run_if(in_state(AppState::Paused)),
                 ),
+            )
+            .add_systems(
+                Update,
+                (
+                    hud::update_health_bar,
+                    hud::update_chat_display,
+                    hud::update_touch_zones,
+                    touch::update_touch_overlay,
+                    style_buttons,
+                )
+                    .in_set(GameSet::Ui),
             );
     }
 }
@@ -363,6 +377,7 @@ fn on_pause_action(
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut respawn_requests: MessageWriter<RespawnPlayer>,
+    mut load_template_requests: MessageWriter<LoadTemplate>,
     mut lighting: ResMut<Lighting>,
     mut chat: ResMut<ChatLog>,
     mut exit: MessageWriter<AppExit>,
@@ -382,6 +397,10 @@ fn on_pause_action(
         PauseAction::ResetCharacter => {
             respawn_requests.write(RespawnPlayer);
             chat.push("System", "Character reset.");
+            next_state.set(AppState::Playing);
+        }
+        PauseAction::LoadTemplate(id) => {
+            load_template_requests.write(LoadTemplate(id));
             next_state.set(AppState::Playing);
         }
         PauseAction::CycleQuality => {
@@ -419,6 +438,7 @@ fn on_hotbar_slot_activate(
 /// catches hover transitions and the insertion of `Pressed` / `ButtonSelected`;
 /// removals are reported through `RemovedComponents` because change detection
 /// does not report them (same pattern as Bevy's `ui_texture_slice` example).
+#[allow(clippy::type_complexity)]
 fn style_buttons(
     mut buttons: Query<
         (
@@ -510,7 +530,11 @@ mod tests {
         let log = ChatLog::default();
         assert_eq!(log.capacity(), CHAT_HISTORY);
         assert!(!log.is_empty());
-        assert!(log.recent(CHAT_HISTORY).iter().any(|l| l.author == "System"));
+        assert!(
+            log.recent(CHAT_HISTORY)
+                .iter()
+                .any(|l| l.author == "System")
+        );
     }
 
     #[test]

@@ -93,6 +93,7 @@ pub(super) fn spawn_touch_overlay(mut commands: Commands) {
 }
 
 /// Position the joystick and jump button every frame from the touch state.
+#[allow(clippy::type_complexity)]
 pub(super) fn update_touch_overlay(
     state: Res<State<AppState>>,
     controls: Res<TouchControls>,
