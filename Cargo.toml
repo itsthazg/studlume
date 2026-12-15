@@ -1,0 +1,37 @@
+[package]
+name = "blocky-template"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+description = "A Roblox Studio template experience built with Bevy 3D and Avian physics, targeting Android."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "blocky_template"
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "blocky-template"
+path = "src/main.rs"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "3d",
+    "ui",
+    "default_font",
+    "android-game-activity",
+] }
+avian3d = { version = "0.8.0", default-features = false, features = [
+    "3d",
+    "parry-f32",
+    "parallel",
+] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
