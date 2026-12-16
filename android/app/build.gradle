@@ -10,7 +10,7 @@ android {
         applicationId "dev.itsthazg.studlume"
         minSdk 28
         targetSdk 36
-        versionCode 1
+        versionCode 2
         versionName "0.0.1"
         ndk {
             abiFilters 'arm64-v8a'
@@ -46,6 +46,14 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            // Extract native libraries to files on install. More robust for
+            // the NativeActivity loader on devices with picky APK loaders.
+            useLegacyPackaging = true
+        }
     }
 }
 
