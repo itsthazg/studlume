@@ -88,11 +88,13 @@ verification.
 ## Android
 
 The Android app (`dev.itsthazg.studlume`, minSdk 28, targetSdk 36) loads
-`libstudlume.so` from a `NativeActivity` subclass in
-`android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`. The
+`libstudlume.so` from a `GameActivity` subclass in
+`android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`, reached from
+the plain Java entry screen in `LauncherActivity.java` (no native code, so the
+app always opens first). The game activity needs API 31 or newer at runtime. The
 crate builds as `["lib", "cdylib"]` and `src/lib.rs` exposes
 the engine entry macro on `pub fn main()`, which generates the `android_main` entry point
-that the activity glue (via the engine's `android-native-activity` feature) calls.
+that the activity glue (via the engine's `android-game-activity` feature) calls.
 Startup uses `WinitSettings::mobile()` on Android.
 The engine pulls in `rustls`/wgpu, so no system TLS library is needed.
 
@@ -120,4 +122,5 @@ cd android && ./gradlew assembleRelease
 
 The Termux host used for development has no NDK `libc++_static` archive, so
 `cargo test` cannot link there; the same code links and tests pass in CI. The
-APK is arm64-v8a only and needs Android 9 (API 28) or newer.
+APK is arm64-v8a only; the entry screen opens on Android 9 (API 28) or newer,
+and the game activity itself needs API 31 or newer.

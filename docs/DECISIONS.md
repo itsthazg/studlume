@@ -8,7 +8,7 @@ Important engineering decisions for `studlume`.
   The engine requires edition 2024 / Rust 1.97.1; the Termux toolchain is
   rustc/cargo 1.100.1.
 - The engine is built with `default-features = false` and only `3d`, `ui`,
-  `default_font`, `android-native-activity`. This keeps the Android binary
+  `default_font`, `android-game-activity`. This keeps the Android binary
   smaller by leaving out 2D, audio, etc. `3d` and `ui` already pull in
   render, light, post-processing, picking and `ui_widgets`.
 - The physics library is built with `3d`, `parry-f32`, `parallel` (no default features).
@@ -201,11 +201,13 @@ Important engineering decisions for `studlume`.
 - Rendering uses `rustls`/wgpu defaults from the engine; no system TLS dependency.
 - Packaging uses a thin Gradle project in
   `android/` (Gradle 8.13, AGP 8.13.2, compileSdk 36, minSdk 28, targetSdk 36,
-  arm64-v8a only) whose `MainActivity` extends the platform `NativeActivity`.
-  The native-activity glue path supports API 28, which sets the minimum SDK;
-  no third-party Java dependencies are packaged. The application id is
-  `dev.itsthazg.studlume` and the native library name is `studlume`, matching
-  the cdylib target and the `android.app.lib_name` manifest entry.
+  arm64-v8a only). `LauncherActivity` is a plain Java entry screen with no
+  native dependency, so the app always opens; its button starts
+  `MainActivity`, which extends `GameActivity`. The game activity needs
+  API 31+ at runtime, so the minimum SDK only guarantees the entry screen
+  on API 28-30. The application id is `dev.itsthazg.studlume` and the
+  native library name is `studlume`, matching the cdylib target and the
+  `android.app.lib_name` manifest entry.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*` publishes
