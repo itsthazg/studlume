@@ -61,5 +61,8 @@ dependencies {
     implementation libs.games.activity
     implementation libs.androidx.core
     implementation libs.androidx.appcompat
+    // Align the split stdlib artifacts with the stdlib version above.
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
 }
 
