@@ -28,7 +28,9 @@ jobs:
 
       - name: Install Linux windowing libraries
         run: |
-          sudo apt-get update
+          # A third-party apt source can fail independently of the packages
+          # below; the runner image already ships usable package lists.
+          sudo apt-get update || true
           sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev libudev-dev
 
       - name: Cache Cargo
