@@ -5548,6 +5548,7 @@ dependencies = [
  "avian3d",
  "bevy",
  "bevy_render",
+ "libc",
 ]
 
 [[package]]

@@ -89,6 +89,98 @@ fn append_crash_log(text: &str) {
     }
 }
 
+/// Record a startup/state milestone in the crash log. Milestones show how
+/// far the native side got when the process dies without a Rust panic
+/// (for example a driver crash or a process kill).
+pub(crate) fn log_milestone(text: &str) {
+    #[cfg(target_os = "android")]
+    append_crash_log(&format!("{text}\n"));
+    #[cfg(not(target_os = "android"))]
+    let _ = text;
+}
+
+/// Raw descriptor of the crash log kept open for the fatal-signal handler.
+#[cfg(target_os = "android")]
+static CRASH_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// Writes `FATAL SIGNAL <n>` with async-signal-safe calls only, then lets the
+/// default handler terminate the process.
+#[cfg(target_os = "android")]
+extern "C" fn log_fatal_signal(
+    sig: libc::c_int,
+    _info: *mut libc::siginfo_t,
+    _context: *mut libc::c_void,
+) {
+    use std::sync::atomic::Ordering;
+
+    let fd = CRASH_FD.load(Ordering::Relaxed);
+    if fd >= 0 {
+        let mut buf = [0u8; 32];
+        let prefix = b"FATAL SIGNAL ";
+        buf[..prefix.len()].copy_from_slice(prefix);
+        let mut n = prefix.len();
+        let mut value = sig.unsigned_abs();
+        let mut digits = [0u8; 10];
+        let mut count = 0;
+        loop {
+            digits[count] = b'0' + (value % 10) as u8;
+            value /= 10;
+            count += 1;
+            if value == 0 {
+                break;
+            }
+        }
+        while count > 0 {
+            count -= 1;
+            buf[n] = digits[count];
+            n += 1;
+        }
+        buf[n] = b'\n';
+        n += 1;
+        unsafe {
+            libc::write(fd, buf.as_ptr().cast(), n);
+        }
+    }
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+}
+
+/// Log fatal signals (driver crashes, aborts) that bypass Rust's panic hook.
+#[cfg(target_os = "android")]
+fn install_signal_logger() {
+    use std::sync::atomic::Ordering;
+
+    if let Ok(storage) = std::env::var("EXTERNAL_STORAGE") {
+        let dir =
+            std::path::PathBuf::from(storage).join("Android/data/dev.itsthazg.studlume/files");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("rust-crash.log"))
+        {
+            use std::os::fd::IntoRawFd;
+            CRASH_FD.store(file.into_raw_fd(), Ordering::Relaxed);
+        }
+    }
+    unsafe {
+        for sig in [
+            libc::SIGSEGV,
+            libc::SIGABRT,
+            libc::SIGBUS,
+            libc::SIGILL,
+            libc::SIGFPE,
+        ] {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = log_fatal_signal as *const () as usize;
+            action.sa_flags = libc::SA_SIGINFO;
+            libc::sigaction(sig, &action, std::ptr::null_mut());
+        }
+    }
+}
+
 /// Record this native startup (and any later panic with backtrace) so the
 /// entry screen can show why the game died instead of vanishing silently.
 #[cfg(target_os = "android")]
@@ -100,6 +192,7 @@ fn install_crash_logger() {
         );
         append_crash_log(&text);
     }));
+    install_signal_logger();
     let started_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -115,6 +208,7 @@ fn install_crash_logger() {}
 #[bevy_main]
 pub fn main() {
     install_crash_logger();
+    log_milestone("MAIN enter");
     // Mobile wants reactive/low-power friendly winit settings; desktop wants
     // a continuous loop while focused.
     let winit_settings = if cfg!(target_os = "android") {
@@ -145,8 +239,8 @@ pub fn main() {
         });
     }
 
-    App::new()
-        .add_plugins(default_plugins)
+    let mut app = App::new();
+    app.add_plugins(default_plugins)
         .insert_resource(winit_settings)
         .init_state::<AppState>()
         .insert_resource(ClearColor(Color::srgb(0.42, 0.62, 0.88)))
@@ -171,6 +265,7 @@ pub fn main() {
             input::InputPlugin,
             ui::UiPlugin,
             loading::LoadingPlugin,
-        ))
-        .run();
+        ));
+    log_milestone("MAIN plugins built");
+    app.run();
 }

@@ -313,6 +313,7 @@ fn resume_virtual_time(mut time: ResMut<Time<Virtual>>) {
 /// previous launch succeeded and resets its crash-attempt counter. Best
 /// effort: silently does nothing when the external dir is unavailable.
 fn write_alive_marker() {
+    crate::log_milestone("STATE Playing");
     let Ok(storage) = std::env::var("EXTERNAL_STORAGE") else {
         return;
     };
@@ -376,6 +377,7 @@ fn update_fade(
 }
 
 fn begin_boot(time: Res<Time<Real>>, mut timers: ResMut<FlowTimers>) {
+    crate::log_milestone("STATE Boot");
     timers.boot_started = time.elapsed().as_secs_f32();
 }
 
@@ -516,6 +518,7 @@ fn begin_loading(
     lighting: Res<Lighting>,
     mut timers: ResMut<FlowTimers>,
 ) {
+    crate::log_milestone("STATE Loading");
     timers.loading_started = time.elapsed().as_secs_f32();
     timers.displayed_progress = 0.0;
     timers.logo_done = false;

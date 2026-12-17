@@ -246,15 +246,24 @@ Important engineering decisions for `studlume`.
   enter the game. The application id is `dev.itsthazg.studlume` and the
   native library name is `studlume`, matching the cdylib target and the
   `android.app.lib_name` manifest entry.
-- `MainActivity.onDestroy()` kills the app process before calling
-  `super.onDestroy()`. The engine's winit backend allows only one event loop
-  per process and, on Android 0.30, does not exit that loop when the Activity
-  is destroyed; if Android keeps the process cached and the user reopens the
-  app, a second `android_main` call panics with `RecreationAttempt`. Ending
-  the process with the Activity guarantees the next launch starts fresh.
+- `MainActivity.onDestroy()` logs the lifecycle line and kills the app
+  process before calling `super.onDestroy()`, except during configuration
+  changes (`isChangingConfigurations()`), where Android recreates the
+  Activity in the same process. The engine's winit backend allows only one
+  event loop per process and, on Android 0.30, does not exit that loop when
+  the Activity is destroyed; if Android keeps the process cached and the
+  user reopens the app, a second `android_main` call panics with
+  `RecreationAttempt`. Ending the process with the Activity guarantees the
+  next launch starts fresh.
   `MainActivity` also listens for `fontScale`, `touchscreen` and `colorMode`
-  config changes so these do not recreate the Activity. Native `START` log
-  lines include the process id so separate launches can be distinguished.
+  config changes so these do not recreate the Activity.
+- Crash diagnostics: native `START` lines include the process id; native
+  milestones (`MAIN enter`, `MAIN plugins built`, `STATE Boot/Loading/Playing`)
+  and the Activity lifecycle (`JAVA onCreate/onStart/onResume/onPause/onStop/onDestroy`
+  with finishing/config-change flags) are appended to `rust-crash.log`, so a
+  silent process death can be located. A `sigaction` handler kept open on
+  that file logs `FATAL SIGNAL <n>` (SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE)
+  for driver crashes that bypass Rust's panic hook.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*` publishes
