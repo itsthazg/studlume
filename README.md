@@ -56,6 +56,7 @@ src/
   player/           R6 avatar, physics body, movement, animation, health, respawn
   camera/           Third-person orbit camera and SnapCamera
   input/            Unified PlayerInput; keyboard/mouse + touch gesture modules
+  loading/          Boot splash, loading screen (real progress) and main menu flow
   lighting/         Lighting resource, sun/moon, procedural sky, fog, bloom,
                     quality presets and day/night cycle
   templates/        Template registry, shared procedural assets and loading;
@@ -69,6 +70,17 @@ docs/DECISIONS.md   Engineering decisions for each phase
 
 System ordering in `Update` follows `GameSet`:
 `Input → Camera → Movement → Lighting → Ui`.
+
+## Boot splash and loading
+
+The app starts `Boot -> Loading -> MainMenu -> Playing`. The boot splash
+shows the logo from `assets/studlume/boot_logo.png` (a 540x1200 variant is
+used on narrow windows or weak devices) for about 2.3 seconds and can be
+skipped with a tap after the first second. The loading screen then tracks
+real steps: the async logo load, parsing `assets/studlume/tips.txt`, the
+initial world spawn, and a 1.2 second minimum display time. Timings,
+progress color and particle effects live in `BootConfig`
+(`src/loading/mod.rs`); tips are edited in the text file, one per line.
 
 ## Building and testing
 

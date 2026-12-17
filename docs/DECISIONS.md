@@ -215,3 +215,29 @@ Important engineering decisions for `studlume`.
   unless the keystore secrets are configured, and the signing inputs are read
   from environment variables in `android/app/build.gradle`. No keystore is
   committed to the repository.
+
+## Boot, loading and main menu
+
+- `AppState` gained `Boot` (default), `Loading` and `MainMenu` before
+  `Playing`. Virtual time is paused outside `Playing`/`Paused` handling, so
+  gameplay, physics stepping and the day cycle stay frozen behind the
+  boot/loading/menu screens; entering `Playing` resumes it.
+- The initial template spawn moved from `Startup` to
+  `OnEnter(AppState::Loading)` — it is a counted loading step and stays
+  hidden behind the loading screen.
+- Loading progress is the fraction of four real steps done (async logo
+  texture load through the asset server, tips parse, world spawn, minimum
+  display time of 1.2s), smoothed toward the true value; the bar never runs
+  on a fake timer. A load that fails or exceeds the 10s timeout marks the
+  logo step done, shows a notice, and continues instead of hanging.
+- Screens cross-fade through one persistent black overlay with cubic
+  easing. The boot logo contains-fit into an 8% safe margin (no distortion
+  on any aspect ratio), scales 0.94 -> 1.0 with an ease-out fade-in, and
+  has a cheap tinted-texture glow behind it (no per-frame blur). Loading
+  particles are a few dozen preallocated UI nodes, hidden when
+  `BootConfig.low_effects` is set or the lighting quality is Low.
+- Logo variants live in `assets/studlume/` (`boot_logo.png` 1080x2400 and
+  `boot_logo_small.png` 540x1200); the Gradle project packages the
+  project-level `assets/` dir. Tips live in `assets/studlume/tips.txt` and
+  are compiled in with `include_str!`, so they work identically on desktop
+  and inside the APK.

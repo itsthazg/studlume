@@ -426,7 +426,7 @@ impl Plugin for TemplatePlugin {
             .init_resource::<ObbyProgress>()
             .init_resource::<TemplateAssets>()
             .add_message::<LoadTemplate>()
-            .add_systems(Startup, load_initial_template)
+            .add_systems(OnEnter(AppState::Loading), load_initial_template)
             .add_systems(Update, handle_load_template.in_set(GameSet::Input))
             .add_systems(
                 Update,
@@ -459,7 +459,7 @@ fn spawn_template_world(
     }
 }
 
-/// Spawn the template selected by [`CurrentTemplate`] when the app starts.
+/// Spawn the template selected by [`CurrentTemplate`] when loading begins.
 fn load_initial_template(
     mut commands: Commands,
     current: Res<CurrentTemplate>,

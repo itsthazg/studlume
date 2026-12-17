@@ -48,6 +48,13 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    sourceSets {
+        main {
+            // Boot logo and loading tips live in the project-level assets dir.
+            assets.srcDirs += files('../../assets')
+        }
+    }
+
     packaging {
         jniLibs {
             // Extract native libraries to files on install. More robust for

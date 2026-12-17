@@ -9,11 +9,13 @@
 //! - [`lighting`]: sun, sky, fog, bloom and day/night cycle
 //! - [`ui`]: Game HUD, pause menu and touch overlay
 //! - [`templates`]: template registry and world builders
+//! - [`loading`]: boot splash, loading screen and main menu flow
 
 pub mod camera;
 pub mod constants;
 pub mod input;
 pub mod lighting;
+pub mod loading;
 pub mod player;
 pub mod templates;
 pub mod ui;
@@ -23,10 +25,15 @@ use bevy::{prelude::*, window::WindowResolution, winit::WinitSettings};
 
 use crate::constants::GRAVITY;
 
-/// Top-level application state. Gameplay pauses in [`AppState::Paused`].
+/// Top-level application state. The app boots through the splash and
+/// loading screens into the main menu before gameplay starts; gameplay
+/// pauses in [`AppState::Paused`].
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
     #[default]
+    Boot,
+    Loading,
+    MainMenu,
     Playing,
     Paused,
 }
@@ -90,6 +97,7 @@ pub fn main() {
             player::PlayerPlugin,
             input::InputPlugin,
             ui::UiPlugin,
+            loading::LoadingPlugin,
         ))
         .run();
 }

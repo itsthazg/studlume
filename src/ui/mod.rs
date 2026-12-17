@@ -354,6 +354,7 @@ fn toggle_pause_key(
         next_state.set(match state.get() {
             AppState::Playing => AppState::Paused,
             AppState::Paused => AppState::Playing,
+            other => *other,
         });
     }
 }
