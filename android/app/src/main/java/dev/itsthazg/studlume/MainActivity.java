@@ -1,5 +1,6 @@
 package dev.itsthazg.studlume;
 
+import android.os.Process;
 import android.view.View;
 
 import com.google.androidgamesdk.GameActivity;
@@ -13,6 +14,20 @@ import com.google.androidgamesdk.GameActivity;
 public class MainActivity extends GameActivity {
     static {
         System.loadLibrary("studlume");
+    }
+
+    @Override
+    protected void onDestroy() {
+        // The engine's Android event loop can only be created once per
+        // process, and it is tied to this GameActivity's lifecycle. If
+        // Android caches the process after the activity is gone, reopening
+        // the app calls android_main again in the same process and the
+        // engine panics with RecreationAttempt. End the process with the
+        // activity so the next launch always starts from fresh engine state.
+        // Do this before super.onDestroy(), which can wait on the native
+        // lifecycle callback when the event loop is still alive.
+        Process.killProcess(Process.myPid());
+        super.onDestroy();
     }
 
     @Override

@@ -104,7 +104,7 @@ fn install_crash_logger() {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    append_crash_log(&format!("START {started_ms}\n"));
+    append_crash_log(&format!("START {started_ms} pid={}\n", std::process::id()));
 }
 
 #[cfg(not(target_os = "android"))]
