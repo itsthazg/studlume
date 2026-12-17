@@ -105,6 +105,9 @@ pub struct PlayerModel;
 #[derive(Component, Debug)]
 pub struct PlayerLimb {
     pub phase_offset: f32,
+    /// Limb rotation (radians, around X) while airborne: arms raised,
+    /// legs split slightly apart.
+    pub airborne_angle: f32,
 }
 
 /// Tunable character controller values in meters and seconds.
@@ -159,11 +162,14 @@ impl Health {
     }
 }
 
-/// Phase accumulator for the procedural R6 walk cycle.
+/// Phase accumulators for the procedural R6 animation: walk cycle, idle
+/// breathing sway, and the airborne pose blend.
 #[derive(Component, Debug, Default)]
 pub struct WalkAnimation {
     pub phase: f32,
     pub blend: f32,
+    pub idle_phase: f32,
+    pub air_blend: f32,
 }
 
 /// Material colors of the classic cube R6 avatar.
@@ -280,13 +286,16 @@ fn spawn_player(
                 ));
 
                 // Arms pivot at the shoulders (top of torso) and hang down.
-                for (name, x, phase_offset) in [
-                    ("Left Arm", -1.5, 0.0_f32),
-                    ("Right Arm", 1.5, std::f32::consts::PI),
+                for (name, x, phase_offset, airborne_angle) in [
+                    ("Left Arm", -1.5, 0.0_f32, -0.85_f32),
+                    ("Right Arm", 1.5, std::f32::consts::PI, -0.85_f32),
                 ] {
                     model.spawn((
                         Name::new(name),
-                        PlayerLimb { phase_offset },
+                        PlayerLimb {
+                            phase_offset,
+                            airborne_angle,
+                        },
                         Transform::from_xyz(studs(x), studs(1.5), 0.0),
                         children![(
                             Name::new("Arm Mesh"),
@@ -298,13 +307,16 @@ fn spawn_player(
                 }
 
                 // Legs pivot at the hips (bottom of torso) and hang down.
-                for (name, x, phase_offset) in [
-                    ("Left Leg", -0.5, std::f32::consts::PI),
-                    ("Right Leg", 0.5, 0.0_f32),
+                for (name, x, phase_offset, airborne_angle) in [
+                    ("Left Leg", -0.5, std::f32::consts::PI, 0.3_f32),
+                    ("Right Leg", 0.5, 0.0_f32, -0.3_f32),
                 ] {
                     model.spawn((
                         Name::new(name),
-                        PlayerLimb { phase_offset },
+                        PlayerLimb {
+                            phase_offset,
+                            airborne_angle,
+                        },
                         Transform::from_xyz(studs(x), -studs(0.5), 0.0),
                         children![(
                             Name::new("Leg Mesh"),
@@ -410,10 +422,18 @@ fn update_facing(
     model.rotation = Quat::from_rotation_y(current_yaw + delta * blend);
 }
 
-/// Swing arms and legs in opposite phases while walking on the ground.
+/// Blend walk swing, idle sway and the airborne pose for one limb.
+fn limb_angle(walk_swing: f32, idle_sway: f32, airborne_angle: f32, air_blend: f32) -> f32 {
+    let grounded_angle = walk_swing + idle_sway;
+    grounded_angle * (1.0 - air_blend) + airborne_angle * air_blend
+}
+
+/// Swing arms and legs in opposite phases while walking, breathe gently
+/// while idle, and settle into a raised-arms pose while airborne.
 fn animate_r6_limbs(
     time: Res<Time<Virtual>>,
     mut player: Query<(&LinearVelocity, &Grounded, &mut WalkAnimation), With<Player>>,
+    mut model: Query<&mut Transform, With<PlayerModel>>,
     mut limbs: Query<(&PlayerLimb, &mut Transform)>,
 ) {
     let Ok((velocity, grounded, mut animation)) = player.single_mut() else {
@@ -427,14 +447,35 @@ fn animate_r6_limbs(
 
     let target_blend = if walking { 1.0 } else { 0.0 };
     animation.blend = approach_scalar(animation.blend, target_blend, dt * 8.0);
+    let target_air = if grounded.0 { 0.0 } else { 1.0 };
+    animation.air_blend = approach_scalar(animation.air_blend, target_air, dt * 6.0);
+    animation.idle_phase = (animation.idle_phase + dt * 2.2).rem_euclid(std::f32::consts::TAU);
     if walking {
         // About three full strides per second at full walk speed.
         animation.phase = (animation.phase + dt * speed * 4.2).rem_euclid(std::f32::consts::TAU);
     }
 
+    // Gentle breathing bob while standing still (not while walking/airborne).
+    if let Ok(mut model_transform) = model.single_mut() {
+        let bob = (animation.idle_phase * 0.5).sin()
+            * studs(0.03)
+            * (1.0 - animation.blend)
+            * (1.0 - animation.air_blend);
+        model_transform.translation.y = bob;
+    }
+
     let swing_amplitude = 0.75 * speed_ratio.max(0.35);
     for (limb, mut transform) in &mut limbs {
-        let angle = (animation.phase + limb.phase_offset).sin() * swing_amplitude * animation.blend;
+        let walk_swing =
+            (animation.phase + limb.phase_offset).sin() * swing_amplitude * animation.blend;
+        let idle_sway =
+            (animation.idle_phase + limb.phase_offset).sin() * 0.07 * (1.0 - animation.blend);
+        let angle = limb_angle(
+            walk_swing,
+            idle_sway,
+            limb.airborne_angle,
+            animation.air_blend,
+        );
         transform.rotation = Quat::from_rotation_x(angle);
     }
 }
@@ -473,6 +514,17 @@ mod tests {
         assert!((moved.x - 3.0).abs() < 1e-5);
         let arrived = approach(moved, target, 50.0);
         assert_eq!(arrived, target);
+    }
+
+    #[test]
+    fn limb_angle_blends_grounded_and_airborne_poses() {
+        // Grounded: walk swing plus idle sway.
+        assert!((limb_angle(0.5, 0.1, -0.85, 0.0) - 0.6).abs() < 1e-6);
+        // Airborne: the stored airborne angle wins.
+        assert!((limb_angle(0.5, 0.1, -0.85, 1.0) + 0.85).abs() < 1e-6);
+        // Halfway blend sits between the two poses.
+        let mid = limb_angle(0.5, 0.1, -0.85, 0.5);
+        assert!((mid - (-0.125)).abs() < 1e-6);
     }
 
     #[test]

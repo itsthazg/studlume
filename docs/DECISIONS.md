@@ -40,7 +40,9 @@ Important engineering decisions for `studlume`.
   small upward-velocity guard to avoid re-jumping while leaving the ground.
 - The visual model is a child entity whose yaw smoothly turns toward
   horizontal velocity; the physics rotation itself stays locked.
-- Limbs swing procedurally while walking on the ground.
+- Limbs swing procedurally while walking on the ground. When idle the
+  limbs sway gently and the model bobs (breathing); while airborne the
+  limbs blend to a raised-arms/split-legs pose instead of stopping dead.
 - Health is stored on the player (`Health`) for the HUD and respawn logic.
 
 ## Input and camera
@@ -65,6 +67,9 @@ Important engineering decisions for `studlume`.
 - The camera snaps instead of smoothly chasing when the player moves more
   than 12 m in a frame (respawn/template teleport), and its world height is
   clamped above the floor at 0.3 m.
+- `CameraSettings` resource holds the look sensitivity multiplier
+  (0.5x/1.0x/1.5x/2.0x presets) and the invert-Y flag; both are adjustable
+  from the pause menu CONTROLS section and applied in `update_orbit_camera`.
 
 ## Lighting
 
@@ -242,3 +247,6 @@ Important engineering decisions for `studlume`.
   project-level `assets/` dir. Tips live in `assets/studlume/tips.txt` and
   are compiled in with `include_str!`, so they work identically on desktop
   and inside the APK.
+- The main menu has a world picker row (every `TemplateRegistry` entry,
+  current world highlighted); picking one loads that template and starts
+  play, exactly like the pause-menu world row.

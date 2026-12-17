@@ -20,6 +20,7 @@ use bevy::{
 
 use crate::{
     AppState,
+    camera::CameraSettings,
     lighting::Lighting,
     templates::{CurrentTemplate, TemplateDefinition, TemplateId, TemplateRegistry},
 };
@@ -41,6 +42,8 @@ pub enum PauseValueLabel {
     Quality,
     Time,
     DayCycle,
+    Sensitivity,
+    InvertY,
 }
 
 const COLOR_MENU_PANEL: Color = Color::srgba(0.09, 0.10, 0.14, 0.97);
@@ -92,10 +95,12 @@ struct PauseValues {
     quality: &'static str,
     time: String,
     day_cycle: &'static str,
+    sensitivity: String,
+    invert_y: &'static str,
 }
 
 impl PauseValues {
-    fn read(lighting: &Lighting) -> Self {
+    fn read(lighting: &Lighting, camera: &CameraSettings) -> Self {
         Self {
             quality: lighting.quality.label(),
             time: lighting.clock_label(),
@@ -104,6 +109,8 @@ impl PauseValues {
             } else {
                 "Off"
             },
+            sensitivity: format!("{:.1}x", camera.sensitivity_multiplier),
+            invert_y: if camera.invert_y { "On" } else { "Off" },
         }
     }
 }
@@ -112,6 +119,7 @@ impl PauseValues {
 pub fn spawn_pause_menu(
     mut commands: Commands,
     lighting: Res<Lighting>,
+    camera_settings: Res<CameraSettings>,
     registry: Res<TemplateRegistry>,
     current: Res<CurrentTemplate>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -121,7 +129,7 @@ pub fn spawn_pause_menu(
         .map(|window| window.width())
         .unwrap_or(1280.0);
     let two_columns = pause_menu_two_columns(window_width);
-    let values = PauseValues::read(&lighting);
+    let values = PauseValues::read(&lighting, &camera_settings);
     let current_id = current.0;
 
     commands
@@ -185,12 +193,14 @@ pub fn spawn_pause_menu(
                         .with_children(|right| {
                             spawn_worlds_section(right, &registry, current_id);
                             spawn_lighting_section(right, &values);
+                            spawn_controls_section(right, &values);
                         });
                 } else {
                     panel.spawn(menu_header());
                     spawn_actions(panel);
                     spawn_worlds_section(panel, &registry, current_id);
                     spawn_lighting_section(panel, &values);
+                    spawn_controls_section(panel, &values);
                     panel.spawn(controls_hint());
                 }
             });
@@ -324,6 +334,22 @@ fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValue
     ));
 }
 
+fn spawn_controls_section(parent: &mut ChildSpawnerCommands, values: &PauseValues) {
+    parent.spawn(section_header("CONTROLS"));
+    parent.spawn(setting_button(
+        "Camera Sensitivity",
+        PauseValueLabel::Sensitivity,
+        values.sensitivity.clone(),
+        PauseAction::CycleSensitivity,
+    ));
+    parent.spawn(setting_button(
+        "Invert Y",
+        PauseValueLabel::InvertY,
+        values.invert_y.to_owned(),
+        PauseAction::ToggleInvertY,
+    ));
+}
+
 fn action_button(label: &'static str, action: PauseAction, colors: ButtonColors) -> impl Bundle {
     (
         Button,
@@ -412,6 +438,7 @@ fn controls_hint() -> impl Bundle {
 /// Refresh the dynamic value labels while the pause menu is open.
 pub fn update_pause_values(
     lighting: Res<Lighting>,
+    camera_settings: Res<CameraSettings>,
     mut labels: Query<(&PauseValueLabel, &mut Text)>,
 ) {
     for (label, mut text) in &mut labels {
@@ -420,6 +447,16 @@ pub fn update_pause_values(
             PauseValueLabel::Time => lighting.clock_label(),
             PauseValueLabel::DayCycle => {
                 if lighting.cycle_enabled() {
+                    "On".to_owned()
+                } else {
+                    "Off".to_owned()
+                }
+            }
+            PauseValueLabel::Sensitivity => {
+                format!("{:.1}x", camera_settings.sensitivity_multiplier)
+            }
+            PauseValueLabel::InvertY => {
+                if camera_settings.invert_y {
                     "On".to_owned()
                 } else {
                     "Off".to_owned()
@@ -447,13 +484,16 @@ mod tests {
     #[test]
     fn pause_values_reflect_lighting() {
         let mut lighting = Lighting::default();
-        let values = PauseValues::read(&lighting);
+        let camera = CameraSettings::default();
+        let values = PauseValues::read(&lighting, &camera);
         assert_eq!(values.quality, lighting.quality.label());
         assert_eq!(values.time, lighting.clock_label());
         assert_eq!(values.day_cycle, "On");
+        assert_eq!(values.sensitivity, "1.0x");
+        assert_eq!(values.invert_y, "Off");
 
         lighting.day_cycle_hours_per_second = 0.0;
-        let values = PauseValues::read(&lighting);
+        let values = PauseValues::read(&lighting, &camera);
         assert_eq!(values.day_cycle, "Off");
     }
 }

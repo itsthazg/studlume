@@ -30,7 +30,8 @@ use bevy::{
 use crate::{
     AppState, GameSet,
     lighting::{Lighting, QualityPreset},
-    ui::{ButtonColors, text_node},
+    templates::{CurrentTemplate, LoadTemplate, TemplateId, TemplateRegistry},
+    ui::{ButtonColors, ButtonSelected, text_node},
 };
 
 /// Full-resolution boot artwork (1080x2400 portrait, black background).
@@ -150,6 +151,7 @@ struct MainMenuRoot;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 enum MenuAction {
     Play,
+    SelectWorld(TemplateId),
 }
 
 #[derive(Component, Debug)]
@@ -788,7 +790,16 @@ fn update_particles(
     }
 }
 
-fn spawn_main_menu(mut commands: Commands) {
+fn spawn_main_menu(
+    mut commands: Commands,
+    registry: Res<TemplateRegistry>,
+    current: Res<CurrentTemplate>,
+) {
+    let worlds: Vec<(TemplateId, &'static str, bool)> = registry
+        .definitions()
+        .iter()
+        .map(|definition| (definition.id, definition.name, definition.id == current.0))
+        .collect();
     commands
         .spawn((
             Name::new("Main Menu"),
@@ -829,6 +840,35 @@ fn spawn_main_menu(mut commands: Commands) {
             ));
             root.spawn(play_button());
             root.spawn((
+                Name::new("World Picker Label"),
+                Pickable::IGNORE,
+                Node {
+                    margin: UiRect::top(px(20)),
+                    ..default()
+                },
+                children![text_node(
+                    "Chọn thế giới",
+                    13.0,
+                    Color::srgba(1.0, 1.0, 1.0, 0.7)
+                )],
+            ));
+            root.spawn((
+                Name::new("World Picker"),
+                Pickable::IGNORE,
+                Node {
+                    width: px(320),
+                    margin: UiRect::top(px(8)),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: px(6),
+                    ..default()
+                },
+            ))
+            .with_children(|row| {
+                for (id, name, selected) in &worlds {
+                    spawn_world_button(row, *id, name, *selected);
+                }
+            });
+            root.spawn((
                 Name::new("Menu Hint"),
                 Pickable::IGNORE,
                 Node {
@@ -842,6 +882,64 @@ fn spawn_main_menu(mut commands: Commands) {
                 )],
             ));
         });
+}
+
+/// World picker buttons: secondary look with a blue selected state (same
+/// treatment as the pause-menu world row).
+const WORLD_MENU_BUTTON: ButtonColors = ButtonColors::selectable(
+    Color::srgba(1.0, 1.0, 1.0, 0.08),
+    Color::srgba(1.0, 1.0, 1.0, 0.17),
+    Color::srgba(1.0, 1.0, 1.0, 0.25),
+    Color::srgba(0.16, 0.42, 0.82, 0.92),
+    Color::srgba(1.0, 1.0, 1.0, 0.10),
+    Color::srgba(1.0, 1.0, 1.0, 0.26),
+    Color::srgba(1.0, 1.0, 1.0, 0.34),
+    Color::srgb(0.48, 0.72, 1.0),
+);
+
+fn spawn_world_button(
+    row: &mut ChildSpawnerCommands,
+    id: TemplateId,
+    name: &'static str,
+    selected: bool,
+) {
+    let colors = WORLD_MENU_BUTTON;
+    let background = if selected {
+        colors.selected.unwrap_or(colors.normal)
+    } else {
+        colors.normal
+    };
+    let border = if selected {
+        colors.border_selected.unwrap_or(colors.border_normal)
+    } else {
+        colors.border_normal
+    };
+    let mut button = row.spawn((
+        Name::new(format!("Menu World Button - {name}")),
+        Button,
+        ActivateOnPress,
+        bevy::picking::hover::Hovered::default(),
+        MenuAction::SelectWorld(id),
+        colors,
+        Node {
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_width: px(0),
+            height: px(38),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            padding: UiRect::horizontal(px(4)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(9)),
+            ..default()
+        },
+        BackgroundColor(background),
+        BorderColor::all(border),
+        children![text_node(name, 12.5, Color::WHITE)],
+    ));
+    if selected {
+        button.insert(ButtonSelected);
+    }
 }
 
 fn play_button() -> impl Bundle {
@@ -880,12 +978,17 @@ fn on_menu_action(
     activate: On<Activate>,
     actions: Query<&MenuAction>,
     mut fade: ResMut<FadeState>,
+    mut load_requests: MessageWriter<LoadTemplate>,
 ) {
     let Ok(action) = actions.get(activate.entity) else {
         return;
     };
-    if *action == MenuAction::Play {
-        request_transition(&mut fade, AppState::Playing);
+    match *action {
+        MenuAction::Play => request_transition(&mut fade, AppState::Playing),
+        MenuAction::SelectWorld(id) => {
+            load_requests.write(LoadTemplate(id));
+            request_transition(&mut fade, AppState::Playing);
+        }
     }
 }
 

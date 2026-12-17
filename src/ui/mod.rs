@@ -29,6 +29,7 @@ use bevy::{
 
 use crate::{
     AppState, GameSet,
+    camera::CameraSettings,
     lighting::{DEFAULT_DAY_CYCLE_SPEED, Lighting, next_time_preset},
     player::RespawnPlayer,
     templates::{LoadTemplate, TemplateId},
@@ -297,6 +298,10 @@ pub enum PauseAction {
     CycleTime,
     /// Toggle the automatic day/night cycle on or off.
     ToggleDayCycle,
+    /// Cycle the camera look sensitivity preset.
+    CycleSensitivity,
+    /// Toggle inverted vertical camera look.
+    ToggleInvertY,
     /// Exit the application.
     Leave,
 }
@@ -380,6 +385,7 @@ fn on_pause_action(
     mut respawn_requests: MessageWriter<RespawnPlayer>,
     mut load_template_requests: MessageWriter<LoadTemplate>,
     mut lighting: ResMut<Lighting>,
+    mut camera_settings: ResMut<CameraSettings>,
     mut chat: ResMut<ChatLog>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -416,6 +422,12 @@ fn on_pause_action(
             } else {
                 DEFAULT_DAY_CYCLE_SPEED
             };
+        }
+        PauseAction::CycleSensitivity => {
+            camera_settings.cycle_sensitivity();
+        }
+        PauseAction::ToggleInvertY => {
+            camera_settings.invert_y = !camera_settings.invert_y;
         }
         PauseAction::Leave => {
             exit.write(AppExit::Success);

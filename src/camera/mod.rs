@@ -33,6 +33,49 @@ pub const DEFAULT_PITCH_DEGREES: f32 = 16.0;
 
 /// Radians of rotation per logical pixel of drag.
 pub const LOOK_SENSITIVITY: f32 = 0.0032;
+
+/// Player-facing camera settings, adjustable from the pause menu.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct CameraSettings {
+    /// Multiplier applied to [`LOOK_SENSITIVITY`].
+    pub sensitivity_multiplier: f32,
+    /// Flip the vertical look direction.
+    pub invert_y: bool,
+}
+
+impl Default for CameraSettings {
+    fn default() -> Self {
+        Self {
+            sensitivity_multiplier: 1.0,
+            invert_y: false,
+        }
+    }
+}
+
+impl CameraSettings {
+    /// Sensitivity presets cycled by the pause-menu setting button.
+    pub const SENSITIVITY_PRESETS: [f32; 4] = [0.5, 1.0, 1.5, 2.0];
+
+    /// Advance to the next sensitivity preset, wrapping around.
+    pub fn cycle_sensitivity(&mut self) {
+        let presets = Self::SENSITIVITY_PRESETS;
+        let index = presets
+            .iter()
+            .position(|preset| (*preset - self.sensitivity_multiplier).abs() < f32::EPSILON)
+            .unwrap_or(1);
+        self.sensitivity_multiplier = presets[(index + 1) % presets.len()];
+    }
+
+    /// Effective radians per logical pixel for look drags.
+    pub fn look_sensitivity(&self) -> f32 {
+        LOOK_SENSITIVITY * self.sensitivity_multiplier
+    }
+
+    /// Vertical look delta after applying the invert-Y setting.
+    pub fn pitch_delta(&self, delta_y: f32) -> f32 {
+        if self.invert_y { -delta_y } else { delta_y }
+    }
+}
 /// Exponential zoom rate per "scroll pixel" (wheel notch = 60 pixels).
 pub const ZOOM_SENSITIVITY: f32 = 0.0022;
 
@@ -100,7 +143,8 @@ pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<SnapCamera>()
+        app.init_resource::<CameraSettings>()
+            .add_message::<SnapCamera>()
             .add_systems(Startup, spawn_camera)
             .add_systems(Update, update_orbit_camera.in_set(GameSet::Camera))
             .add_systems(
@@ -200,6 +244,7 @@ fn snap_camera(
 fn update_orbit_camera(
     time: Res<Time<Virtual>>,
     input: Res<PlayerInput>,
+    settings: Res<CameraSettings>,
     players: PlayerTransformQuery,
     mut cameras: CameraOrbitQuery,
 ) {
@@ -211,9 +256,10 @@ fn update_orbit_camera(
     // Look rotation: drag right turns the view right (yaw decreases),
     // dragging down tilts the camera down toward the player.
     if input.look_delta != Vec2::ZERO {
+        let sensitivity = settings.look_sensitivity();
         orbit.yaw =
-            (orbit.yaw - input.look_delta.x * LOOK_SENSITIVITY).rem_euclid(std::f32::consts::TAU);
-        orbit.pitch = (orbit.pitch + input.look_delta.y * LOOK_SENSITIVITY).clamp(
+            (orbit.yaw - input.look_delta.x * sensitivity).rem_euclid(std::f32::consts::TAU);
+        orbit.pitch = (orbit.pitch + settings.pitch_delta(input.look_delta.y) * sensitivity).clamp(
             MIN_PITCH_DEGREES.to_radians(),
             MAX_PITCH_DEGREES.to_radians(),
         );
@@ -262,6 +308,22 @@ mod tests {
         let raised = orbit_offset(0.0, 0.5, 5.0);
         assert!(raised.y > 0.0);
         assert!(raised.z > 0.0);
+    }
+
+    #[test]
+    fn camera_settings_cycle_and_invert_y() {
+        let mut settings = CameraSettings::default();
+        assert_eq!(settings.sensitivity_multiplier, 1.0);
+        assert!((settings.look_sensitivity() - LOOK_SENSITIVITY).abs() < f32::EPSILON);
+        settings.cycle_sensitivity();
+        assert_eq!(settings.sensitivity_multiplier, 1.5);
+        settings.cycle_sensitivity();
+        assert_eq!(settings.sensitivity_multiplier, 2.0);
+        settings.cycle_sensitivity();
+        assert_eq!(settings.sensitivity_multiplier, 0.5);
+        assert_eq!(settings.pitch_delta(3.0), 3.0);
+        settings.invert_y = true;
+        assert_eq!(settings.pitch_delta(3.0), -3.0);
     }
 
     #[test]
