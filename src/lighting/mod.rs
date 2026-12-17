@@ -8,24 +8,34 @@
 //! - `ambient` scales ambient light;
 //! - `fog` (0..1) drives exponential distance fog on the camera;
 //! - `bloom` (0..1) drives the camera bloom intensity;
-//! - `quality` selects shadow, bloom, MSAA and sky texture budgets.
+//! - `tone_mapping` selects the display transform, `exposure` shifts it in
+//!   stops and `vignette` darkens the corners;
+//! - `quality` selects shadow, bloom, MSAA, FXAA, SSAO, vignette and sky
+//!   texture budgets.
 //!
 //! No image files are loaded: the skybox cubemap is generated at runtime and
 //! refreshed when the time of day changes.
 
 use bevy::{
+    anti_alias::fxaa::Fxaa,
     asset::RenderAssetUsages,
+    color::LinearRgba,
+    core_pipeline::tonemapping::Tonemapping,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, Skybox},
-    post_process::bloom::Bloom,
+    pbr::ScreenSpaceAmbientOcclusion,
+    post_process::{bloom::Bloom, effect_stack::Vignette},
     prelude::*,
-    render::render_resource::{
-        Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+    render::{
+        render_resource::{
+            Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+        },
+        view::{ColorGrading, ColorGradingGlobal},
     },
     time::Virtual,
 };
 
-use crate::{GameSet, camera::MainCamera};
+use crate::{GameSet, camera::MainCamera, player::Player};
 
 /// Sun illuminance at full daylight (lux), before `Lighting::brightness`.
 pub const SUN_MAX_ILLUMINANCE: f32 = 15_000.0;
@@ -139,12 +149,71 @@ impl QualityPreset {
         }
     }
 
+    /// Whether the vignette post effect is applied at this preset.
+    pub fn vignette_enabled(self) -> bool {
+        !matches!(self, QualityPreset::Low)
+    }
+
+    /// Whether FXAA smoothing is applied (only where MSAA is off).
+    pub fn fxaa_enabled(self) -> bool {
+        matches!(self, QualityPreset::Medium)
+    }
+
+    /// Whether screen-space ambient occlusion is applied (High only; it is
+    /// the most expensive post effect in the stack on mobile GPUs).
+    pub fn ssao_enabled(self) -> bool {
+        matches!(self, QualityPreset::High)
+    }
+
     /// Minimum time in seconds between sky cubemap regenerations.
     pub fn sky_refresh_interval(self) -> f32 {
         match self {
             QualityPreset::Low => 0.3,
             QualityPreset::Medium => 0.15,
             QualityPreset::High => 0.08,
+        }
+    }
+}
+
+/// Display tone mapping curves offered in the pause menu. The LUT-based
+/// curves are avoided so every preset also works without the optional
+/// tonemapping LUT feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ToneMappingPreset {
+    #[default]
+    Aces,
+    Reinhard,
+    Linear,
+    None,
+}
+
+impl ToneMappingPreset {
+    pub fn label(self) -> &'static str {
+        match self {
+            ToneMappingPreset::Aces => "ACES",
+            ToneMappingPreset::Reinhard => "Reinhard",
+            ToneMappingPreset::Linear => "Linear",
+            ToneMappingPreset::None => "Off",
+        }
+    }
+
+    /// Next preset in the Aces -> Reinhard -> Linear -> Off cycle.
+    pub fn cycle(self) -> Self {
+        match self {
+            ToneMappingPreset::Aces => ToneMappingPreset::Reinhard,
+            ToneMappingPreset::Reinhard => ToneMappingPreset::Linear,
+            ToneMappingPreset::Linear => ToneMappingPreset::None,
+            ToneMappingPreset::None => ToneMappingPreset::Aces,
+        }
+    }
+
+    /// The engine tone mapping component for this preset.
+    pub fn to_component(self) -> Tonemapping {
+        match self {
+            ToneMappingPreset::Aces => Tonemapping::AcesFitted,
+            ToneMappingPreset::Reinhard => Tonemapping::ReinhardLuminance,
+            ToneMappingPreset::Linear => Tonemapping::Linear,
+            ToneMappingPreset::None => Tonemapping::None,
         }
     }
 }
@@ -164,6 +233,12 @@ pub struct Lighting {
     pub fog: f32,
     /// Bloom intensity, `0.0..=1.0` (disabled at [`QualityPreset::Low`]).
     pub bloom: f32,
+    /// Display tone mapping curve applied after HDR rendering.
+    pub tone_mapping: ToneMappingPreset,
+    /// Exposure offset in stops applied through color grading.
+    pub exposure: f32,
+    /// Vignette darkening strength, `0.0..=1.0` (disabled at Low quality).
+    pub vignette: f32,
     /// Hours of game time per second for the automatic day/night cycle.
     /// `0.0` freezes the clock. Default: a full day every 10 minutes.
     pub day_cycle_hours_per_second: f32,
@@ -180,6 +255,9 @@ impl Default for Lighting {
             ambient: 1.0,
             fog: 0.25,
             bloom: 0.15,
+            tone_mapping: ToneMappingPreset::Aces,
+            exposure: 0.0,
+            vignette: 0.35,
             day_cycle_hours_per_second: DEFAULT_DAY_CYCLE_SPEED,
             quality: QualityPreset::Medium,
         }
@@ -501,8 +579,16 @@ impl Plugin for LightingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Lighting>()
             .init_resource::<GlobalAmbientLight>()
-            .add_systems(Startup, (setup_celestial_lights, setup_sky_image))
-            .add_systems(Update, apply_lighting.in_set(GameSet::Lighting));
+            .add_systems(
+                Startup,
+                (
+                    setup_celestial_lights,
+                    setup_sky_image,
+                    setup_ambient_particles,
+                ),
+            )
+            .add_systems(Update, apply_lighting.in_set(GameSet::Lighting))
+            .add_systems(Update, update_ambient_particles.in_set(GameSet::Lighting));
     }
 }
 
@@ -585,6 +671,11 @@ type LightingCameraQuery<'w, 's> = Query<
         &'static mut DistanceFog,
         Option<&'static mut Bloom>,
         &'static mut Msaa,
+        Option<&'static mut Tonemapping>,
+        Option<&'static mut ColorGrading>,
+        Option<&'static mut Vignette>,
+        Option<&'static mut Fxaa>,
+        Option<&'static mut ScreenSpaceAmbientOcclusion>,
     ),
     (With<MainCamera>, Without<Sun>, Without<Moon>),
 >;
@@ -687,8 +778,20 @@ fn apply_lighting(
     let fog_color = Color::srgb(horizon[0], horizon[1], horizon[2]);
     clear_color.0 = fog_color;
 
-    // Camera-bound atmosphere: skybox, fog, bloom, MSAA.
-    if let Ok((entity, mut skybox, mut fog, bloom, mut msaa)) = camera_query.single_mut() {
+    // Camera-bound atmosphere: skybox, fog, bloom, MSAA, tone mapping.
+    if let Ok((
+        entity,
+        mut skybox,
+        mut fog,
+        bloom,
+        mut msaa,
+        tonemapping,
+        grading,
+        vignette,
+        fxaa,
+        ssao,
+    )) = camera_query.single_mut()
+    {
         if skybox.image.as_ref() != Some(&sky_image.handle) {
             skybox.image = Some(sky_image.handle.clone());
         }
@@ -726,6 +829,214 @@ fn apply_lighting(
         let target_msaa = quality.msaa();
         if msaa.samples() != target_msaa.samples() {
             *msaa = target_msaa;
+        }
+
+        // Tone mapping curve and exposure (color grading).
+        let desired_tonemapping = lighting.tone_mapping.to_component();
+        match tonemapping {
+            Some(mut active) => {
+                if std::mem::discriminant(&*active) != std::mem::discriminant(&desired_tonemapping)
+                {
+                    *active = desired_tonemapping;
+                }
+            }
+            None => {
+                commands.entity(entity).insert(desired_tonemapping);
+            }
+        }
+        match grading {
+            Some(mut active_grading) => {
+                if active_grading.global.exposure != lighting.exposure {
+                    active_grading.global.exposure = lighting.exposure;
+                }
+            }
+            None => {
+                commands.entity(entity).insert(ColorGrading {
+                    global: ColorGradingGlobal {
+                        exposure: lighting.exposure,
+                        ..default()
+                    },
+                    ..default()
+                });
+            }
+        }
+
+        // Vignette post effect (quality-gated).
+        let vignette_wanted = quality.vignette_enabled() && lighting.vignette > 0.001;
+        match vignette {
+            Some(mut active_vignette) => {
+                if vignette_wanted {
+                    if active_vignette.intensity != lighting.vignette {
+                        active_vignette.intensity = lighting.vignette;
+                    }
+                } else {
+                    commands.entity(entity).remove::<Vignette>();
+                }
+            }
+            None => {
+                if vignette_wanted {
+                    commands.entity(entity).insert(Vignette {
+                        intensity: lighting.vignette,
+                        ..default()
+                    });
+                }
+            }
+        }
+
+        // FXAA smoothing where MSAA is off, SSAO on High only.
+        match fxaa {
+            Some(_) => {
+                if !quality.fxaa_enabled() {
+                    commands.entity(entity).remove::<Fxaa>();
+                }
+            }
+            None => {
+                if quality.fxaa_enabled() {
+                    commands.entity(entity).insert(Fxaa::default());
+                }
+            }
+        }
+        match ssao {
+            Some(_) => {
+                if !quality.ssao_enabled() {
+                    commands
+                        .entity(entity)
+                        .remove::<ScreenSpaceAmbientOcclusion>();
+                }
+            }
+            None => {
+                if quality.ssao_enabled() {
+                    commands
+                        .entity(entity)
+                        .insert(ScreenSpaceAmbientOcclusion::default());
+                }
+            }
+        }
+    }
+}
+
+/// One drifting ambient dust/firefly mote (small emissive cube).
+#[derive(Component, Debug)]
+struct AmbientParticle {
+    velocity: Vec3,
+    seed: f32,
+}
+
+/// Shared emissive material for ambient particles; its color/intensity is
+/// animated by day/night.
+#[derive(Resource, Debug)]
+struct AmbientParticleMaterial {
+    handle: Handle<StandardMaterial>,
+}
+
+/// Number of ambient particles around the player.
+pub const AMBIENT_PARTICLE_COUNT: usize = 36;
+
+/// Half-extent (meters) of the box particles stay inside around the player.
+pub const AMBIENT_PARTICLE_RADIUS: f32 = 8.0;
+
+fn setup_ambient_particles(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let size = 0.055;
+    let mesh = meshes.add(Cuboid::new(size, size, size));
+    let material = materials.add(StandardMaterial {
+        base_color: Color::BLACK,
+        emissive: LinearRgba::new(0.6, 0.54, 0.42, 1.0),
+        perceptual_roughness: 1.0,
+        ..default()
+    });
+    commands.insert_resource(AmbientParticleMaterial {
+        handle: material.clone(),
+    });
+
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % 1000) as f32 / 1000.0
+    };
+    for _ in 0..AMBIENT_PARTICLE_COUNT {
+        let position = Vec3::new(
+            (next() - 0.5) * 2.0 * AMBIENT_PARTICLE_RADIUS,
+            0.3 + next() * 3.0,
+            (next() - 0.5) * 2.0 * AMBIENT_PARTICLE_RADIUS,
+        );
+        let velocity = Vec3::new(
+            (next() - 0.5) * 0.35,
+            (next() - 0.5) * 0.1,
+            (next() - 0.5) * 0.35,
+        );
+        commands.spawn((
+            Name::new("Ambient Particle"),
+            AmbientParticle {
+                velocity,
+                seed: next() * std::f32::consts::TAU,
+            },
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            Transform::from_translation(position),
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_ambient_particles(
+    time: Res<Time<Virtual>>,
+    lighting: Res<Lighting>,
+    material: Res<AmbientParticleMaterial>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    players: Query<&Transform, With<Player>>,
+    mut particles: Query<(&mut Transform, &AmbientParticle, &mut Visibility)>,
+) {
+    let params = sky_params(lighting.clock_time);
+    let pulse = 0.75 + 0.25 * (time.elapsed_secs() * 2.0).sin();
+    if let Some(mut material) = materials.get_mut(&material.handle) {
+        // Warm dust by day, green-yellow fireflies at night. Intensity is
+        // baked into the linear emissive color.
+        let mixed = mix3([1.0, 0.9, 0.7], [0.55, 1.0, 0.45], params.night);
+        let intensity = (0.25 + 0.6 * params.day + 1.4 * params.night) * pulse;
+        material.emissive = LinearRgba::new(
+            mixed[0] * intensity,
+            mixed[1] * intensity,
+            mixed[2] * intensity,
+            1.0,
+        );
+    }
+
+    let center = players
+        .single()
+        .map(|transform| transform.translation)
+        .unwrap_or_default();
+    let dt = time.delta_secs();
+    let hidden = matches!(lighting.quality, QualityPreset::Low);
+    for (mut transform, particle, mut visibility) in &mut particles {
+        if hidden {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
+        *visibility = Visibility::Visible;
+        transform.translation += particle.velocity * dt;
+        // Bob gently around the drift path.
+        transform.translation.y += (time.elapsed_secs() * 0.9 + particle.seed).sin() * 0.0015;
+        for axis in [0, 1, 2] {
+            let offset = transform.translation[axis] - center[axis];
+            let limit = if axis == 1 {
+                4.0
+            } else {
+                AMBIENT_PARTICLE_RADIUS
+            };
+            if offset > limit {
+                transform.translation[axis] -= limit * 2.0;
+            } else if offset < -limit {
+                transform.translation[axis] += limit * 2.0;
+            }
+        }
+        if transform.translation.y < 0.15 {
+            transform.translation.y = 0.15;
         }
     }
 }
@@ -807,6 +1118,40 @@ mod tests {
             assert!(preset.shadow_cascades() >= 1);
             assert!(preset.sky_face_size() >= 16);
         }
+    }
+
+    #[test]
+    fn quality_gates_post_effects() {
+        let (low, medium, high) = (
+            QualityPreset::Low,
+            QualityPreset::Medium,
+            QualityPreset::High,
+        );
+        assert!(!low.vignette_enabled() && medium.vignette_enabled() && high.vignette_enabled());
+        assert!(!low.fxaa_enabled() && medium.fxaa_enabled() && !high.fxaa_enabled());
+        assert!(!low.ssao_enabled() && !medium.ssao_enabled() && high.ssao_enabled());
+    }
+
+    #[test]
+    fn tone_mapping_presets_cycle_and_label() {
+        assert_eq!(ToneMappingPreset::Aces.cycle(), ToneMappingPreset::Reinhard);
+        assert_eq!(
+            ToneMappingPreset::Reinhard.cycle(),
+            ToneMappingPreset::Linear
+        );
+        assert_eq!(ToneMappingPreset::Linear.cycle(), ToneMappingPreset::None);
+        assert_eq!(ToneMappingPreset::None.cycle(), ToneMappingPreset::Aces);
+        assert_eq!(ToneMappingPreset::default(), ToneMappingPreset::Aces);
+        assert_eq!(ToneMappingPreset::Aces.label(), "ACES");
+        assert_ne!(
+            std::mem::discriminant(&ToneMappingPreset::Aces.to_component()),
+            std::mem::discriminant(&ToneMappingPreset::None.to_component())
+        );
+
+        let lighting = Lighting::default();
+        assert_eq!(lighting.tone_mapping, ToneMappingPreset::Aces);
+        assert_eq!(lighting.exposure, 0.0);
+        assert!((0.0..=1.0).contains(&lighting.vignette));
     }
 
     #[test]

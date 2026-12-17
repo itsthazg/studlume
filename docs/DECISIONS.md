@@ -91,6 +91,17 @@ Important engineering decisions for `studlume`.
 - Quality presets: Low (512 shadow, 1 cascade, 35 m, no bloom, MSAA off, 16 px
   sky), Medium (1024, 2, 60 m, bloom, MSAA off, 32 px), High (2048, 4, 100 m,
   bloom, MSAA 4x, 64 px). Default is Medium.
+- Tone mapping is an explicit camera component driven by
+  `Lighting::tone_mapping` (ACES by default; Reinhard/Linear/Off cycle from
+  the pause menu) with `Lighting::exposure` applied through `ColorGrading`.
+  LUT-based curves are avoided because they need an extra cargo feature.
+- Post effects are quality-gated in `apply_lighting`: vignette on
+  Medium/High, FXAA only on Medium (where MSAA is off), and SSAO only on
+  High (the most expensive effect on mobile GPUs). All use the engine's
+  built-in components/plugins; no new dependencies.
+- Ambient VFX: 36 small emissive cubes drift around the player (warm dust
+  by day, green-yellow motes at night, shown as hidden on Low quality).
+  They share one mesh/material, so the cost is a handful of tiny draws.
 
 ## UI, pause and state
 

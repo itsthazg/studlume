@@ -298,6 +298,8 @@ pub enum PauseAction {
     CycleTime,
     /// Toggle the automatic day/night cycle on or off.
     ToggleDayCycle,
+    /// Cycle the display tone mapping curve.
+    CycleToneMapping,
     /// Cycle the camera look sensitivity preset.
     CycleSensitivity,
     /// Toggle inverted vertical camera look.
@@ -422,6 +424,9 @@ fn on_pause_action(
             } else {
                 DEFAULT_DAY_CYCLE_SPEED
             };
+        }
+        PauseAction::CycleToneMapping => {
+            lighting.tone_mapping = lighting.tone_mapping.cycle();
         }
         PauseAction::CycleSensitivity => {
             camera_settings.cycle_sensitivity();

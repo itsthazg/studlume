@@ -17,9 +17,10 @@ bundled or downloaded.
   gravity `196.2 studs/s²` (54.936 m/s²), `JumpHeight = 7.2 studs` (2.016 m).
 - **Third-person orbit camera**: FOV 70°, drag to look, wheel/pinch to zoom,
   5–48 stud range with smooth follow and snap-on-teleport.
-- **Lighting**: directional sun with shadows + night moon light, procedural
-  dynamic skybox with sun/moon/stars, distance fog, HDR bloom, day/night cycle
-  and Low/Medium/High quality presets.
+- **Lighting**: directional sun with cascaded shadows + night moon light,
+  procedural dynamic skybox with sun/moon/stars, distance fog, HDR bloom,
+  ACES tone mapping with exposure, vignette, FXAA/SSAO by quality preset,
+  drifting ambient particles, day/night cycle and Low/Medium/High presets.
 - **Game UI**: top bar (menu button, world title, clock), chat box,
   player list, health bar, 4-slot hotbar, touch joystick/jump overlay, and a
   pause menu with Resume / Reset Character / Leave, world picker and lighting

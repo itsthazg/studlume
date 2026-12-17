@@ -42,6 +42,7 @@ pub enum PauseValueLabel {
     Quality,
     Time,
     DayCycle,
+    ToneMapping,
     Sensitivity,
     InvertY,
 }
@@ -95,6 +96,7 @@ struct PauseValues {
     quality: &'static str,
     time: String,
     day_cycle: &'static str,
+    tone_mapping: &'static str,
     sensitivity: String,
     invert_y: &'static str,
 }
@@ -109,6 +111,7 @@ impl PauseValues {
             } else {
                 "Off"
             },
+            tone_mapping: lighting.tone_mapping.label(),
             sensitivity: format!("{:.1}x", camera.sensitivity_multiplier),
             invert_y: if camera.invert_y { "On" } else { "Off" },
         }
@@ -332,6 +335,12 @@ fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValue
         values.day_cycle.to_owned(),
         PauseAction::ToggleDayCycle,
     ));
+    parent.spawn(setting_button(
+        "Tone Mapping",
+        PauseValueLabel::ToneMapping,
+        values.tone_mapping.to_owned(),
+        PauseAction::CycleToneMapping,
+    ));
 }
 
 fn spawn_controls_section(parent: &mut ChildSpawnerCommands, values: &PauseValues) {
@@ -452,6 +461,7 @@ pub fn update_pause_values(
                     "Off".to_owned()
                 }
             }
+            PauseValueLabel::ToneMapping => lighting.tone_mapping.label().to_owned(),
             PauseValueLabel::Sensitivity => {
                 format!("{:.1}x", camera_settings.sensitivity_multiplier)
             }
@@ -489,6 +499,7 @@ mod tests {
         assert_eq!(values.quality, lighting.quality.label());
         assert_eq!(values.time, lighting.clock_label());
         assert_eq!(values.day_cycle, "On");
+        assert_eq!(values.tone_mapping, "ACES");
         assert_eq!(values.sensitivity, "1.0x");
         assert_eq!(values.invert_y, "Off");
 
