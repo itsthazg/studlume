@@ -24,7 +24,7 @@ use bevy::{
     input::touch::Touches,
     picking::Pickable,
     prelude::*,
-    time::Virtual,
+    time::{Real, Virtual},
     ui::widget::NodeImageMode,
     ui_widgets::{Activate, ActivateOnPress, Button},
     window::PrimaryWindow,
@@ -101,9 +101,24 @@ impl Default for BootConfig {
     }
 }
 
-/// Handle of the boot logo texture, filled by the async asset load.
-#[derive(Resource, Debug, Clone, Default)]
+/// Handle of the boot logo texture, loaded while plugins are built so the
+/// first `OnEnter(Boot)` (which runs before `Startup`) already has it.
+#[derive(Resource, Debug, Clone)]
 pub struct BootLogoHandle(pub Handle<Image>);
+
+impl FromWorld for BootLogoHandle {
+    fn from_world(world: &mut World) -> Self {
+        // Both the boot splash and the loading background use the full
+        // icon_boot artwork; the small variant is only a weak-device fallback.
+        let path = if world.resource::<BootConfig>().use_full_logo {
+            LOGO_FULL_PATH
+        } else {
+            LOGO_SMALL_PATH
+        };
+        let asset_server = world.resource::<AssetServer>();
+        Self(asset_server.load::<Image>(path))
+    }
+}
 
 #[derive(Component, Debug)]
 struct BootRoot;
@@ -253,16 +268,21 @@ impl Plugin for LoadingPlugin {
             .init_resource::<FlowTimers>()
             .init_resource::<FadeState>()
             .add_observer(on_menu_action)
-            .add_systems(Startup, (load_logo_asset, spawn_fade_overlay))
+            .add_systems(Startup, spawn_fade_overlay)
             .add_systems(
                 OnEnter(AppState::Boot),
-                (pause_virtual_time, begin_boot, spawn_boot_screen),
+                (pause_virtual_time, begin_boot, spawn_boot_screen).chain(),
             )
             .add_systems(
                 OnEnter(AppState::Loading),
-                (pause_virtual_time, begin_loading, mark_world_step),
+                (
+                    pause_virtual_time,
+                    begin_loading,
+                    mark_world_step,
+                    spawn_loading_screen,
+                )
+                    .chain(),
             )
-            .add_systems(OnEnter(AppState::Loading), spawn_loading_screen)
             .add_systems(OnEnter(AppState::MainMenu), spawn_main_menu)
             .add_systems(
                 OnEnter(AppState::Playing),
@@ -301,21 +321,6 @@ fn write_alive_marker() {
     let _ = std::fs::write(path, "alive\n");
 }
 
-fn load_logo_asset(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    config: Res<BootConfig>,
-) {
-    // Both the boot splash and the loading background use the full
-    // icon_boot artwork; the small variant is only a weak-device fallback.
-    let path = if config.use_full_logo {
-        LOGO_FULL_PATH
-    } else {
-        LOGO_SMALL_PATH
-    };
-    commands.insert_resource(BootLogoHandle(asset_server.load::<Image>(path)));
-}
-
 fn spawn_fade_overlay(mut commands: Commands) {
     commands.spawn((
         Name::new("Fade Overlay"),
@@ -333,7 +338,7 @@ fn spawn_fade_overlay(mut commands: Commands) {
 }
 
 fn update_fade(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     config: Res<BootConfig>,
     mut fade: ResMut<FadeState>,
     mut next_state: ResMut<NextState<AppState>>,
@@ -370,7 +375,7 @@ fn update_fade(
     }
 }
 
-fn begin_boot(time: Res<Time>, mut timers: ResMut<FlowTimers>) {
+fn begin_boot(time: Res<Time<Real>>, mut timers: ResMut<FlowTimers>) {
     timers.boot_started = time.elapsed().as_secs_f32();
 }
 
@@ -437,7 +442,7 @@ fn spawn_boot_screen(mut commands: Commands, logo: Res<BootLogoHandle>) {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_boot(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     config: Res<BootConfig>,
     timers: Res<FlowTimers>,
     mut fade: ResMut<FadeState>,
@@ -471,9 +476,11 @@ fn update_boot(
     }
     // The boot screen is the full icon_boot artwork, cover-fit so it fills
     // the display without distortion (overflow is cropped by the viewport).
+    // The shared fade overlay handles the transition to the loading screen,
+    // so the artwork stays fully opaque until that overlay covers it instead
+    // of fading to black early.
     let fade_in = ease_out_cubic((elapsed / (config.boot_secs * 0.45).max(0.01)).clamp(0.0, 1.0));
-    let fade_out = 1.0 - ease_in_out_cubic(((t - 0.8) / 0.2).clamp(0.0, 1.0));
-    let alpha = fade_in * fade_out;
+    let alpha = fade_in;
     // Start slightly zoomed in so the artwork covers the whole screen at
     // every moment of the animation, then settle to the exact cover size.
     let scale = 1.06 - 0.06 * fade_in;
@@ -495,7 +502,7 @@ fn update_boot(
         node.left = Val::Px(glow_pos.x);
         node.top = Val::Px(glow_pos.y);
         let pulse = 0.75 + 0.25 * (now * PI * 2.0 / 2.2).sin();
-        image.color = Color::srgba(0.4, 0.9, 1.0, 0.35 * fade_in * fade_out * pulse);
+        image.color = Color::srgba(0.4, 0.9, 1.0, 0.35 * fade_in * pulse);
     }
     if let Ok(mut hint_color) = hint.single_mut() {
         let show = elapsed >= config.skip_after_secs && t < 0.8;
@@ -504,7 +511,7 @@ fn update_boot(
 }
 
 fn begin_loading(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     config: Res<BootConfig>,
     lighting: Res<Lighting>,
     mut timers: ResMut<FlowTimers>,
@@ -663,22 +670,26 @@ fn spawn_loading_screen(
         });
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_loading(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     config: Res<BootConfig>,
     asset_server: Res<AssetServer>,
     logo: Res<BootLogoHandle>,
     mut timers: ResMut<FlowTimers>,
     mut fade: ResMut<FadeState>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut bg: Query<&mut Node, With<LoadingBg>>,
-    mut track: Query<&mut Node, With<LoadingBarTrack>>,
-    mut fill: Query<&mut Node, (With<LoadingBarFill>, Without<LoadingBarTrack>)>,
-    mut status: Query<&mut Text, With<LoadingStatusText>>,
-    mut tip: Query<&mut Text, With<LoadingTipText>>,
-    mut percent: Query<&mut Text, With<LoadingPercentText>>,
-    mut error: Query<(&mut Text, &mut Visibility), With<LoadingErrorText>>,
+    mut nodes: ParamSet<(
+        Query<&mut Node, With<LoadingBg>>,
+        Query<&mut Node, With<LoadingBarTrack>>,
+        Query<&mut Node, With<LoadingBarFill>>,
+    )>,
+    mut texts: ParamSet<(
+        Query<&mut Text, With<LoadingStatusText>>,
+        Query<&mut Text, With<LoadingTipText>>,
+        Query<&mut Text, With<LoadingPercentText>>,
+        Query<(&mut Text, &mut Visibility), With<LoadingErrorText>>,
+    )>,
 ) {
     let now = time.elapsed().as_secs_f32();
     let elapsed = (now - timers.loading_started).max(0.0);
@@ -704,6 +715,13 @@ fn update_loading(
     let target = done_steps as f32 / 4.0;
     timers.displayed_progress =
         smooth_progress(timers.displayed_progress, target, time.delta_secs());
+    // Every real step (including the minimum display time) is done: finish
+    // the bar now and start the fade immediately instead of waiting for the
+    // smoothing ease to converge on 1.0.
+    let all_done = target >= 1.0;
+    if all_done {
+        timers.displayed_progress = 1.0;
+    }
 
     let status_text = if target >= 1.0 {
         "Sẵn sàng!"
@@ -716,14 +734,14 @@ fn update_loading(
     } else {
         "Đang hoàn thiện..."
     };
-    if let Ok(mut text) = status.single_mut()
+    if let Ok(mut text) = texts.p0().single_mut()
         && text.0 != status_text
     {
         text.0 = status_text.to_owned();
     }
 
     if !timers.tips.is_empty()
-        && let Ok(mut text) = tip.single_mut()
+        && let Ok(mut text) = texts.p1().single_mut()
     {
         let index = ((elapsed / config.tip_rotate_secs.max(0.1)) as usize) % timers.tips.len();
         let tip_text = timers.tips[index].as_str();
@@ -735,12 +753,12 @@ fn update_loading(
     let percent_value = (timers.displayed_progress * 100.0).round() as i32;
     if percent_value != timers.last_percent {
         timers.last_percent = percent_value;
-        if let Ok(mut text) = percent.single_mut() {
+        if let Ok(mut text) = texts.p2().single_mut() {
             text.0 = format!("{percent_value}%");
         }
     }
 
-    if let Ok((mut text, mut visibility)) = error.single_mut() {
+    if let Ok((mut text, mut visibility)) = texts.p3().single_mut() {
         if timers.logo_failed {
             *visibility = Visibility::Visible;
             let message = "Không tải được ảnh logo — vẫn tiếp tục vào game.";
@@ -760,7 +778,7 @@ fn update_loading(
         return;
     }
 
-    if let Ok(mut node) = bg.single_mut() {
+    if let Ok(mut node) = nodes.p0().single_mut() {
         let size = cover_size(window_size, LOGO_ASPECT);
         let pos = (window_size - size) / 2.0;
         node.width = Val::Px(size.x);
@@ -770,21 +788,21 @@ fn update_loading(
     }
 
     let track_width = (window_size.x * 0.72).clamp(120.0, 560.0);
-    if let Ok(mut node) = track.single_mut() {
+    if let Ok(mut node) = nodes.p1().single_mut() {
         node.width = Val::Px(track_width);
     }
-    if let Ok(mut node) = fill.single_mut() {
+    if let Ok(mut node) = nodes.p2().single_mut() {
         node.width = Val::Px(track_width * timers.displayed_progress);
     }
 
-    if target >= 1.0 {
+    if all_done {
         // No menu stop: fade straight into the 3D world.
         request_transition(&mut fade, AppState::Playing);
     }
 }
 
 fn update_particles(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     timers: Res<FlowTimers>,
     window: Query<&Window, With<PrimaryWindow>>,
     mut particles: Query<(&mut Node, &mut Particle, &mut Visibility)>,

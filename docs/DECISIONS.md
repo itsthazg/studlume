@@ -12,9 +12,10 @@ Important engineering decisions for `studlume`.
   smaller by leaving out 2D, audio, etc. `3d` and `ui` already pull in
   render, light, post-processing, picking and `ui_widgets`.
 - The physics library is built with `3d`, `parry-f32`, `parallel` (no default features).
-- No game files (textures, models, fonts) are bundled. Every visual is a
-  procedural mesh, solid material, or runtime-generated image; UI uses
-  the engine's built-in default font.
+- No game files (textures, models, fonts) are bundled. Every in-world visual
+  is a procedural mesh, solid material, or runtime-generated image; UI uses
+  the engine's built-in default font. The only bundled assets are the boot
+  artwork (`assets/studlume/boot_logo*.png`) and loading tips.
 
 ## Units
 
@@ -115,9 +116,16 @@ Important engineering decisions for `studlume`.
 
 ## UI, pause and state
 
-- `AppState { Playing, Paused }` (default `Playing`) lives in `lib.rs`.
-  - Esc toggles between the two states; the HUD top-left menu button opens the
-    pause menu on touch devices.
+- Systems must not request overlapping mutable access to the same component
+  through separate queries: Bevy panics with B0001 at system initialization.
+  Give each query disjoint filters (`With<A>` vs `Without<A>`) or wrap them in
+  a `ParamSet` (used by `animate_r6_limbs`, `update_ambient_particles`, and
+  `update_loading`). A successful compile does not catch this; systems are
+  validated when the app initializes its schedules.
+- `AppState { Boot, Loading, MainMenu, Playing, Paused }` (default `Boot`)
+  lives in `lib.rs`.
+  - Esc toggles between `Playing` and `Paused`; the HUD top-left menu button
+    opens the pause menu on touch devices.
   - Entering `Paused` pauses `Time<Virtual>` (physics, movement, animation,
     camera smoothing and the day/night cycle all stop), clears touch roles and
     resets `PlayerInput`. Leaving `Paused` unpauses virtual time.
@@ -258,6 +266,15 @@ Important engineering decisions for `studlume`.
 - The initial template spawn moved from `Startup` to
   `OnEnter(AppState::Loading)` — it is a counted loading step and stays
   hidden behind the loading screen.
+- Boot/loading timers (boot start, loading start, cross-fade, particle drift)
+  use `Time<Real>`, not default `Time`, because virtual time is paused outside
+  `Playing`/`Paused` and would freeze them. The logo handle is created via
+  `FromWorld` while plugins are built, because the initial `OnEnter(Boot)`
+  runs in `StateTransition` before `Startup`; chaining each `OnEnter` system
+  group guarantees `begin_loading` initializes state before
+  `spawn_loading_screen` reads it. Once all real loading steps are done the
+  bar completes immediately and starts the fade instead of waiting for the
+  easing to converge.
 - Loading progress is the fraction of four real steps done (async logo
   texture load through the asset server, tips parse, world spawn, minimum
   display time), smoothed toward the true value; the bar never runs

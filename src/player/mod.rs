@@ -434,7 +434,7 @@ fn animate_r6_limbs(
     time: Res<Time<Virtual>>,
     mut player: Query<(&LinearVelocity, &Grounded, &mut WalkAnimation), With<Player>>,
     mut model: Query<&mut Transform, With<PlayerModel>>,
-    mut limbs: Query<(&PlayerLimb, &mut Transform)>,
+    mut limbs: Query<(&PlayerLimb, &mut Transform), Without<PlayerModel>>,
 ) {
     let Ok((velocity, grounded, mut animation)) = player.single_mut() else {
         return;

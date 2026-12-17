@@ -33,7 +33,7 @@ use bevy::{
         },
         view::{ColorGrading, ColorGradingGlobal},
     },
-    time::Virtual,
+    time::{Real, Virtual},
 };
 
 use crate::{GameSet, camera::MainCamera, player::Player};
@@ -699,7 +699,7 @@ type LightingCameraQuery<'w, 's> = Query<
 #[allow(clippy::too_many_arguments)]
 fn apply_lighting(
     virtual_time: Res<Time<Virtual>>,
-    real_time: Res<Time>,
+    real_time: Res<Time<Real>>,
     mut lighting: ResMut<Lighting>,
     mut images: ResMut<Assets<Image>>,
     mut sky_image: ResMut<SkyImage>,
@@ -1013,7 +1013,7 @@ fn update_ambient_particles(
     material: Res<AmbientParticleMaterial>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     players: Query<&Transform, With<Player>>,
-    mut particles: Query<(&mut Transform, &AmbientParticle, &mut Visibility)>,
+    mut particles: Query<(&mut Transform, &AmbientParticle, &mut Visibility), Without<Player>>,
 ) {
     let params = sky_params(lighting.clock_time);
     let pulse = 0.75 + 0.25 * (time.elapsed_secs() * 2.0).sin();
