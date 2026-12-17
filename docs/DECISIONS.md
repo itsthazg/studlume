@@ -262,8 +262,11 @@ Important engineering decisions for `studlume`.
 - Screens cross-fade through one persistent black overlay with cubic
   easing. Both the boot splash and the loading background show the full
   icon_boot artwork cover-fit (no distortion on any aspect ratio, overflow
-  cropped by the viewport), scaling 0.94 -> 1.0 with an ease-out fade-in on
-  boot, with a cheap tinted-texture glow behind it (no per-frame blur). Loading
+  cropped by the viewport) with `NodeImageMode::Stretch` on cover-sized
+  nodes (the default Auto mode re-fits the image inside the node and
+  leaves black bars), scaling 1.06 -> 1.0 with an ease-out fade-in on
+  boot (starting zoomed-in keeps the artwork covering the screen at every
+  moment), with a cheap tinted-texture glow behind it (no per-frame blur). Loading
   particles are a few dozen preallocated UI nodes, hidden when
   `BootConfig.low_effects` is set or the lighting quality is Low.
 - Logo variants live in `assets/studlume/` (`boot_logo.png` 1080x2400 and

@@ -25,6 +25,7 @@ use bevy::{
     picking::Pickable,
     prelude::*,
     time::Virtual,
+    ui::widget::NodeImageMode,
     ui_widgets::{Activate, ActivateOnPress, Button},
     window::PrimaryWindow,
 };
@@ -383,7 +384,13 @@ fn spawn_boot_screen(mut commands: Commands, logo: Res<BootLogoHandle>) {
                     position_type: PositionType::Absolute,
                     ..default()
                 },
-                ImageNode::new(logo.0.clone()),
+                // Stretch fills the cover-sized node exactly; Auto mode
+                // would re-fit the image inside it and leave black bars.
+                ImageNode {
+                    image: logo.0.clone(),
+                    image_mode: NodeImageMode::Stretch,
+                    ..default()
+                },
             ));
             root.spawn((
                 Name::new("Boot Logo"),
@@ -393,7 +400,11 @@ fn spawn_boot_screen(mut commands: Commands, logo: Res<BootLogoHandle>) {
                     position_type: PositionType::Absolute,
                     ..default()
                 },
-                ImageNode::new(logo.0.clone()),
+                ImageNode {
+                    image: logo.0.clone(),
+                    image_mode: NodeImageMode::Stretch,
+                    ..default()
+                },
             ));
             root.spawn((
                 Name::new("Boot Skip Hint"),
@@ -448,7 +459,9 @@ fn update_boot(
     let fade_in = ease_out_cubic((elapsed / (config.boot_secs * 0.45).max(0.01)).clamp(0.0, 1.0));
     let fade_out = 1.0 - ease_in_out_cubic(((t - 0.8) / 0.2).clamp(0.0, 1.0));
     let alpha = fade_in * fade_out;
-    let scale = 0.94 + 0.06 * fade_in;
+    // Start slightly zoomed in so the artwork covers the whole screen at
+    // every moment of the animation, then settle to the exact cover size.
+    let scale = 1.06 - 0.06 * fade_in;
     let size = cover_size(window_size, LOGO_ASPECT) * scale;
     let pos = (window_size - size) / 2.0;
 
@@ -530,6 +543,8 @@ fn spawn_loading_screen(
                 ImageNode {
                     image: logo.0.clone(),
                     color: Color::WHITE,
+                    // Fill the cover-sized node exactly (see boot screen).
+                    image_mode: NodeImageMode::Stretch,
                     ..default()
                 },
             ));
