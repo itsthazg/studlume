@@ -24,7 +24,7 @@ use avian3d::prelude::*;
 use bevy::{prelude::*, window::WindowResolution, winit::WinitSettings};
 use bevy_render::{
     RenderPlugin,
-    settings::{Backends, WgpuSettings},
+    settings::{Backends, Gles3MinorVersion, WgpuSettings},
 };
 
 use crate::constants::GRAVITY;
@@ -57,6 +57,18 @@ pub enum GameSet {
     Ui,
 }
 
+/// Renderer backend per platform: OpenGL ES (latest supported) on Android,
+/// OpenGL on Linux PCs, DirectX 12 on Windows PCs, engine default elsewhere.
+fn platform_backends() -> Option<Backends> {
+    if cfg!(target_os = "android") || cfg!(target_os = "linux") {
+        Some(Backends::GL)
+    } else if cfg!(target_os = "windows") {
+        Some(Backends::DX12)
+    } else {
+        None
+    }
+}
+
 /// Application entry point. The engine entry macro generates the Android entry glue
 /// while the desktop binary in `src/main.rs` calls this function directly.
 #[bevy_main]
@@ -77,12 +89,13 @@ pub fn main() {
         }),
         ..default()
     });
-    if cfg!(target_os = "android") {
-        // The Vulkan path crashes during renderer creation on some mobile
-        // GPUs; the GL backend is the stable route on Android.
+    if let Some(backends) = platform_backends() {
         default_plugins = default_plugins.set(RenderPlugin {
             render_creation: WgpuSettings {
-                backends: Some(Backends::GL),
+                backends: Some(backends),
+                // Automatic lets the driver pick the highest OpenGL ES 3.x
+                // version it supports (3.2 where available).
+                gles3_minor_version: Gles3MinorVersion::Automatic,
                 ..default()
             }
             .into(),

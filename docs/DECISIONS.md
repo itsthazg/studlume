@@ -102,10 +102,13 @@ Important engineering decisions for `studlume`.
 - Ambient VFX: 36 small emissive cubes drift around the player (warm dust
   by day, green-yellow motes at night, shown as hidden on Low quality).
   They share one mesh/material, so the cost is a handful of tiny draws.
-- Android stability: the renderer is forced to the GL backend on Android
-  (the Vulkan path crashes during renderer creation on some mobile GPUs)
-  and the heavy post passes (bloom, vignette, FXAA, SSAO) are skipped there
-  regardless of preset; tone mapping, fog and shadows still apply. A sun
+- Renderer backends are pinned per platform in `platform_backends`
+  (`src/lib.rs`): GL on Android (with the highest OpenGL ES 3.x version the
+  driver supports) and on Linux PCs, DirectX 12 on Windows PCs, engine
+  default elsewhere. The Vulkan path crashes during renderer creation on
+  some mobile GPUs, which is why Android does not use it. The heavy post
+  passes (bloom, vignette, FXAA, SSAO) are skipped on Android regardless
+  of preset; tone mapping, fog and shadows still apply. A sun
   flare billboard (additive soft-disc plane placed toward the sun, fading
   in as it enters the view) provides the cinematic sun glow on all
   platforms, hidden at Low quality.
