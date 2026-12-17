@@ -217,11 +217,11 @@ Important engineering decisions for `studlume`.
 - Rendering uses `rustls`/wgpu defaults from the engine; no system TLS dependency.
 - Packaging uses a thin Gradle project in
   `android/` (Gradle 8.13, AGP 8.13.2, compileSdk 36, minSdk 28, targetSdk 36,
-  arm64-v8a only). `LauncherActivity` is a plain Java entry screen with no
-  native dependency, so the app always opens; its button starts
-  `MainActivity`, which extends `GameActivity`. The game activity needs
-  API 31+ at runtime, so the minimum SDK only guarantees the entry screen
-  on API 28-30. The application id is `dev.itsthazg.studlume` and the
+  arm64-v8a only). `MainActivity` (a `GameActivity` subclass) is the
+  launcher activity, so opening the app goes straight into the native boot
+  splash, loading screen and 3D world with no button presses; the game
+  activity needs API 31+ at runtime, so API 28-30 devices cannot enter the
+  game. The application id is `dev.itsthazg.studlume` and the
   native library name is `studlume`, matching the cdylib target and the
   `android.app.lib_name` manifest entry.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
@@ -235,15 +235,18 @@ Important engineering decisions for `studlume`.
 ## Boot, loading and main menu
 
 - `AppState` gained `Boot` (default), `Loading` and `MainMenu` before
-  `Playing`. Virtual time is paused outside `Playing`/`Paused` handling, so
-  gameplay, physics stepping and the day cycle stay frozen behind the
-  boot/loading/menu screens; entering `Playing` resumes it.
+  `Playing`. Startup goes `Boot -> Loading -> Playing` directly (about two
+  seconds of splash plus loading, then a gradual fade into the world); the
+  `MainMenu` screen remains in code but is off the startup path. Virtual
+  time is paused outside `Playing`/`Paused` handling, so gameplay, physics
+  stepping and the day cycle stay frozen behind the boot/loading screens;
+  entering `Playing` resumes it.
 - The initial template spawn moved from `Startup` to
   `OnEnter(AppState::Loading)` — it is a counted loading step and stays
   hidden behind the loading screen.
 - Loading progress is the fraction of four real steps done (async logo
   texture load through the asset server, tips parse, world spawn, minimum
-  display time of 1.2s), smoothed toward the true value; the bar never runs
+  display time), smoothed toward the true value; the bar never runs
   on a fake timer. A load that fails or exceeds the 10s timeout marks the
   logo step done, shows a notice, and continues instead of hanging.
 - Screens cross-fade through one persistent black overlay with cubic

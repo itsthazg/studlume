@@ -26,8 +26,8 @@ use bevy::{prelude::*, window::WindowResolution, winit::WinitSettings};
 use crate::constants::GRAVITY;
 
 /// Top-level application state. The app boots through the splash and
-/// loading screens into the main menu before gameplay starts; gameplay
-/// pauses in [`AppState::Paused`].
+/// loading screens straight into gameplay; gameplay pauses in
+/// [`AppState::Paused`]. (`MainMenu` is retained off the startup path.)
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
     #[default]

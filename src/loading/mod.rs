@@ -1,10 +1,12 @@
 //! Boot splash, loading screen and main menu flow.
 //!
-//! The flow is `Boot -> Loading -> MainMenu -> Playing`, expressed with the
-//! existing [`AppState`]: the boot and loading screens are full-screen UI
-//! layers spawned on state entry and despawned on exit, the main menu sits
-//! over the already-spawned world, and only entering `Playing` starts the
-//! HUD and gameplay (virtual time stays paused until then).
+//! The startup flow is `Boot -> Loading -> Playing`: opening the app goes
+//! straight through the boot splash and loading screen into the 3D world
+//! with no button presses. The boot and loading screens are full-screen UI
+//! layers spawned on state entry and despawned on exit, cross-faded through
+//! a shared black overlay. A main-menu screen also exists (world picker and
+//! play button) but is no longer on the startup path. Virtual time stays
+//! paused until `Playing`, when the HUD and gameplay start.
 //!
 //! Loading progress is real work, not a timer fake: the counted steps are
 //! the asynchronous logo texture load through the asset server, parsing the
@@ -84,10 +86,10 @@ pub struct BootConfig {
 impl Default for BootConfig {
     fn default() -> Self {
         Self {
-            boot_secs: 2.3,
-            skip_after_secs: 1.0,
-            fade_secs: 0.25,
-            min_loading_secs: 1.2,
+            boot_secs: 1.5,
+            skip_after_secs: 0.7,
+            fade_secs: 0.5,
+            min_loading_secs: 0.7,
             timeout_secs: 10.0,
             tip_rotate_secs: 4.0,
             particle_count: 18,
@@ -746,7 +748,8 @@ fn update_loading(
     }
 
     if target >= 1.0 {
-        request_transition(&mut fade, AppState::MainMenu);
+        // No menu stop: fade straight into the 3D world.
+        request_transition(&mut fade, AppState::Playing);
     }
 }
 
@@ -1044,8 +1047,11 @@ mod tests {
     #[test]
     fn default_config_matches_spec_timings() {
         let config = BootConfig::default();
-        assert!((2.0..=2.5).contains(&config.boot_secs));
-        assert!(config.min_loading_secs >= 1.2 - f32::EPSILON);
-        assert!(config.skip_after_secs >= 1.0 - f32::EPSILON);
+        // Boot plus minimum loading stays around two seconds in total, then
+        // the gradual fade hands over to gameplay.
+        let total = config.boot_secs + config.min_loading_secs;
+        assert!((1.8..=2.6).contains(&total), "total={total}");
+        assert!(config.skip_after_secs < config.boot_secs);
+        assert!(config.fade_secs >= 0.4);
     }
 }

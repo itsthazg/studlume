@@ -74,15 +74,18 @@ System ordering in `Update` follows `GameSet`:
 
 ## Boot splash and loading
 
-The app starts `Boot -> Loading -> MainMenu -> Playing`. The boot splash
-shows the full-screen `assets/studlume/boot_logo.png` artwork (the 540x1200
-variant is only used when `BootConfig.use_full_logo` is disabled) for about
-2.3 seconds and can be
-skipped with a tap after the first second. The loading screen then tracks
-real steps: the async logo load, parsing `assets/studlume/tips.txt`, the
-initial world spawn, and a 1.2 second minimum display time. Timings,
-progress color and particle effects live in `BootConfig`
-(`src/loading/mod.rs`); tips are edited in the text file, one per line.
+The app starts `Boot -> Loading -> Playing`: opening it goes straight
+through the boot splash and loading screen into the 3D world, with no
+button presses. Boot plus loading takes about two seconds in total, then
+the screens fade out gradually into gameplay. The boot splash shows the
+full-screen `assets/studlume/boot_logo.png` artwork (the 540x1200 variant
+is only used when `BootConfig.use_full_logo` is disabled) and can be
+skipped with a tap after the first fraction of a second. The loading
+screen tracks real steps: the async logo load, parsing
+`assets/studlume/tips.txt`, the initial world spawn, and a short minimum
+display time. Timings, progress color and particle effects live in
+`BootConfig` (`src/loading/mod.rs`); tips are edited in the text file, one
+per line.
 
 ## Building and testing
 
@@ -103,9 +106,10 @@ verification.
 
 The Android app (`dev.itsthazg.studlume`, minSdk 28, targetSdk 36) loads
 `libstudlume.so` from a `GameActivity` subclass in
-`android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`, reached from
-the plain Java entry screen in `LauncherActivity.java` (no native code, so the
-app always opens first). The game activity needs API 31 or newer at runtime. The
+`android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`, which is
+the launcher activity: tapping the app icon goes straight into the native
+boot splash, loading screen and then the 3D world. The game activity needs
+API 31 or newer at runtime. The
 crate builds as `["lib", "cdylib"]` and `src/lib.rs` exposes
 the engine entry macro on `pub fn main()`, which generates the `android_main` entry point
 that the activity glue (via the engine's `android-game-activity` feature) calls.
