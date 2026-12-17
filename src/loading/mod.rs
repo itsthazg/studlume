@@ -75,7 +75,8 @@ pub struct BootConfig {
     pub low_effects: bool,
     /// Progress bar fill color.
     pub progress_color: Color,
-    /// Prefer the full-resolution logo when the window is wide enough.
+    /// Use the full-resolution boot artwork for both screens. Disable to
+    /// fall back to the half-resolution variant on weak devices.
     pub use_full_logo: bool,
 }
 
@@ -284,10 +285,10 @@ fn load_logo_asset(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     config: Res<BootConfig>,
-    window: Query<&Window, With<PrimaryWindow>>,
 ) {
-    let wide_enough = window.single().map(|w| w.width() >= 640.0).unwrap_or(false);
-    let path = if config.use_full_logo && wide_enough {
+    // Both the boot splash and the loading background use the full
+    // icon_boot artwork; the small variant is only a weak-device fallback.
+    let path = if config.use_full_logo {
         LOGO_FULL_PATH
     } else {
         LOGO_SMALL_PATH
@@ -438,13 +439,13 @@ fn update_boot(
     if window_size.x <= 0.0 || window_size.y <= 0.0 {
         return;
     }
-    // Safe area: keep an 8% margin on every side.
-    let avail = window_size * 0.84;
+    // The boot screen is the full icon_boot artwork, cover-fit so it fills
+    // the display without distortion (overflow is cropped by the viewport).
     let fade_in = ease_out_cubic((elapsed / (config.boot_secs * 0.45).max(0.01)).clamp(0.0, 1.0));
     let fade_out = 1.0 - ease_in_out_cubic(((t - 0.8) / 0.2).clamp(0.0, 1.0));
     let alpha = fade_in * fade_out;
     let scale = 0.94 + 0.06 * fade_in;
-    let size = contain_size(avail, LOGO_ASPECT) * scale;
+    let size = cover_size(window_size, LOGO_ASPECT) * scale;
     let pos = (window_size - size) / 2.0;
 
     if let Ok((mut node, mut image)) = logo.single_mut() {
@@ -524,7 +525,7 @@ fn spawn_loading_screen(
                 },
                 ImageNode {
                     image: logo.0.clone(),
-                    color: Color::srgba(0.35, 0.35, 0.35, 1.0),
+                    color: Color::WHITE,
                     ..default()
                 },
             ));
@@ -537,7 +538,7 @@ fn spawn_loading_screen(
                     height: percent(100),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
             ));
             if !timers.effects_low {
                 for i in 0..config.particle_count {

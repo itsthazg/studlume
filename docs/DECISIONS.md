@@ -231,9 +231,10 @@ Important engineering decisions for `studlume`.
   on a fake timer. A load that fails or exceeds the 10s timeout marks the
   logo step done, shows a notice, and continues instead of hanging.
 - Screens cross-fade through one persistent black overlay with cubic
-  easing. The boot logo contains-fit into an 8% safe margin (no distortion
-  on any aspect ratio), scales 0.94 -> 1.0 with an ease-out fade-in, and
-  has a cheap tinted-texture glow behind it (no per-frame blur). Loading
+  easing. Both the boot splash and the loading background show the full
+  icon_boot artwork cover-fit (no distortion on any aspect ratio, overflow
+  cropped by the viewport), scaling 0.94 -> 1.0 with an ease-out fade-in on
+  boot, with a cheap tinted-texture glow behind it (no per-frame blur). Loading
   particles are a few dozen preallocated UI nodes, hidden when
   `BootConfig.low_effects` is set or the lighting quality is Low.
 - Logo variants live in `assets/studlume/` (`boot_logo.png` 1080x2400 and
