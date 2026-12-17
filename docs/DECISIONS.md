@@ -227,11 +227,15 @@ Important engineering decisions for `studlume`.
 - Rendering uses `rustls`/wgpu defaults from the engine; no system TLS dependency.
 - Packaging uses a thin Gradle project in
   `android/` (Gradle 8.13, AGP 8.13.2, compileSdk 36, minSdk 28, targetSdk 36,
-  arm64-v8a only). `MainActivity` (a `GameActivity` subclass) is the
-  launcher activity, so opening the app goes straight into the native boot
-  splash, loading screen and 3D world with no button presses; the game
-  activity needs API 31+ at runtime, so API 28-30 devices cannot enter the
-  game. The application id is `dev.itsthazg.studlume` and the
+  arm64-v8a only). `MainActivity` (a `GameActivity` subclass) is reached
+  from `LauncherActivity`, which records launch attempts, auto-forwards
+  into the native boot splash/loading/3D world, and — after two launches
+  that never reach gameplay (the native side writes an alive marker on
+  entering `Playing`, and a panic hook appends panics with backtraces to
+  `rust-crash.log` in the app-specific external dir) — stops forwarding
+  and shows those logs on screen instead of crashing away silently. The
+  game activity needs API 31+ at runtime, so API 28-30 devices cannot
+  enter the game. The application id is `dev.itsthazg.studlume` and the
   native library name is `studlume`, matching the cdylib target and the
   `android.app.lib_name` manifest entry.
 - CI (`.github/workflows/android.yml`) builds the cdylib with

@@ -1,0 +1,178 @@
+package dev.itsthazg.studlume;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Auto-forwarding entry screen with crash diagnostics.
+ *
+ * <p>On launch it records the attempt, then starts the game activity
+ * immediately (no button). If the native side keeps dying before reaching
+ * gameplay, after two attempts this screen stops forwarding and shows the
+ * recorded logs instead, so the failure stays visible and readable. The
+ * native side appends its startup/panic log to {@code rust-crash.log} in
+ * the app-specific external files directory, and writes
+ * {@code rust-alive.log} once gameplay starts, which resets the counter.
+ */
+public class LauncherActivity extends Activity {
+    private static final String PREFS = "launch_attempts";
+    private static final String KEY_ATTEMPTS = "attempts";
+    private static final String KEY_LAST_ATTEMPT = "last_attempt_ms";
+    private static final int MAX_ATTEMPTS = 2;
+    private static final int MAX_LOG_CHARS = 6000;
+
+    private TextView status;
+    private Button retry;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        buildUi();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            String trace = stackTrace(throwable);
+            appendLog("java-crash.log", "JAVA CRASH:\n" + trace + "\n---\n");
+            runOnUiThread(() -> showError("Lỗi Java khi mở game:\n" + trace));
+        });
+        forwardOrShowError();
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(Color.BLACK);
+        int padding = 36;
+        root.setPadding(padding, padding, padding, padding);
+
+        TextView title = new TextView(this);
+        title.setText("StudLume");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(36f);
+        title.setGravity(Gravity.CENTER);
+
+        status = new TextView(this);
+        status.setText("Đang vào game...");
+        status.setTextColor(Color.rgb(200, 220, 255));
+        status.setTextSize(14f);
+        status.setGravity(Gravity.CENTER);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(status);
+
+        retry = new Button(this);
+        retry.setText("Thử lại");
+        retry.setTextSize(18f);
+        retry.setVisibility(Button.GONE);
+        retry.setOnClickListener(v -> {
+            prefs().edit().putInt(KEY_ATTEMPTS, 0).apply();
+            forwardOrShowError();
+        });
+
+        root.addView(title);
+        root.addView(scroll);
+        root.addView(retry);
+        setContentView(root);
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    private void forwardOrShowError() {
+        SharedPreferences prefs = prefs();
+        int attempts = prefs.getInt(KEY_ATTEMPTS, 0);
+        long lastAttempt = prefs.getLong(KEY_LAST_ATTEMPT, 0L);
+        long aliveAt = lastModified(new File(getExternalFilesDir(null), "rust-alive.log"));
+        if (lastAttempt > 0 && aliveAt > lastAttempt) {
+            // Previous launch reached gameplay: reset the failure counter.
+            attempts = 0;
+        }
+        if (attempts >= MAX_ATTEMPTS) {
+            String log = readTail(new File(getExternalFilesDir(null), "rust-crash.log"));
+            String javaLog = readTail(new File(getExternalFilesDir(null), "java-crash.log"));
+            showError(
+                    "App vẫn lỗi khi mở (native).\n\n"
+                            + "Log native:\n"
+                            + (log.isEmpty() ? "(chưa có log native)" : log)
+                            + "\n\nLog Java:\n"
+                            + (javaLog.isEmpty() ? "(không có)" : javaLog));
+            return;
+        }
+        prefs.edit()
+                .putInt(KEY_ATTEMPTS, attempts + 1)
+                .putLong(KEY_LAST_ATTEMPT, System.currentTimeMillis())
+                .apply();
+        try {
+            startActivity(new Intent(this, MainActivity.class));
+            finish();
+        } catch (Throwable t) {
+            String trace = stackTrace(t);
+            appendLog("java-crash.log", "JAVA FORWARD FAILED:\n" + trace + "\n---\n");
+            showError("Không mở được màn hình game:\n" + trace);
+        }
+    }
+
+    private void showError(String message) {
+        status.setText(message);
+        retry.setVisibility(Button.VISIBLE);
+    }
+
+    private long lastModified(File file) {
+        return file.exists() ? file.lastModified() : 0L;
+    }
+
+    private String readTail(File file) {
+        if (file == null || !file.exists()) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new FileReader(file, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                builder.append(line).append('\n');
+            }
+        } catch (IOException ignored) {
+            return "";
+        }
+        String all = builder.toString();
+        return all.length() > MAX_LOG_CHARS
+                ? all.substring(all.length() - MAX_LOG_CHARS)
+                : all;
+    }
+
+    private void appendLog(String name, String text) {
+        try {
+            File dir = getExternalFilesDir(null);
+            if (dir == null) {
+                return;
+            }
+            try (PrintWriter out = new PrintWriter(new FileWriter(new File(dir, name), true))) {
+                out.write(text);
+            }
+        } catch (IOException ignored) {
+            // Diagnostics are best-effort; never crash the entry screen.
+        }
+    }
+
+    private String stackTrace(Throwable throwable) {
+        java.io.StringWriter writer = new java.io.StringWriter();
+        throwable.printStackTrace(new PrintWriter(writer));
+        return writer.toString();
+    }
+}

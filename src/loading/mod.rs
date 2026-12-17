@@ -264,7 +264,10 @@ impl Plugin for LoadingPlugin {
             )
             .add_systems(OnEnter(AppState::Loading), spawn_loading_screen)
             .add_systems(OnEnter(AppState::MainMenu), spawn_main_menu)
-            .add_systems(OnEnter(AppState::Playing), resume_virtual_time)
+            .add_systems(
+                OnEnter(AppState::Playing),
+                (resume_virtual_time, write_alive_marker),
+            )
             .add_systems(
                 Update,
                 (
@@ -284,6 +287,18 @@ fn pause_virtual_time(mut time: ResMut<Time<Virtual>>) {
 
 fn resume_virtual_time(mut time: ResMut<Time<Virtual>>) {
     time.unpause();
+}
+
+/// Mark that gameplay was reached, so the Java entry screen knows the
+/// previous launch succeeded and resets its crash-attempt counter. Best
+/// effort: silently does nothing when the external dir is unavailable.
+fn write_alive_marker() {
+    let Ok(storage) = std::env::var("EXTERNAL_STORAGE") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(storage)
+        .join("Android/data/dev.itsthazg.studlume/files/rust-alive.log");
+    let _ = std::fs::write(path, "alive\n");
 }
 
 fn load_logo_asset(

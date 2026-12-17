@@ -106,10 +106,12 @@ verification.
 
 The Android app (`dev.itsthazg.studlume`, minSdk 28, targetSdk 36) loads
 `libstudlume.so` from a `GameActivity` subclass in
-`android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`, which is
-the launcher activity: tapping the app icon goes straight into the native
-boot splash, loading screen and then the 3D world. The game activity needs
-API 31 or newer at runtime. The
+`android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`. The
+launcher activity (`LauncherActivity.java`) records each launch attempt and
+auto-forwards into the native boot splash and loading screens; if the native
+side keeps dying, it stops forwarding after two attempts and shows the
+recorded Java/native crash logs on screen instead of vanishing. The game
+activity needs API 31 or newer at runtime. The
 crate builds as `["lib", "cdylib"]` and `src/lib.rs` exposes
 the engine entry macro on `pub fn main()`, which generates the `android_main` entry point
 that the activity glue (via the engine's `android-game-activity` feature) calls.

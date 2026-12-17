@@ -69,10 +69,52 @@ fn platform_backends() -> Option<Backends> {
     }
 }
 
+/// Append a line of diagnostics to the app-specific external log file that
+/// the Java entry screen displays after repeated native crashes.
+#[cfg(target_os = "android")]
+fn append_crash_log(text: &str) {
+    use std::io::Write;
+
+    let Ok(storage) = std::env::var("EXTERNAL_STORAGE") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(storage).join("Android/data/dev.itsthazg.studlume/files");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("rust-crash.log"))
+    {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
+/// Record this native startup (and any later panic with backtrace) so the
+/// entry screen can show why the game died instead of vanishing silently.
+#[cfg(target_os = "android")]
+fn install_crash_logger() {
+    std::panic::set_hook(Box::new(|info| {
+        let text = format!(
+            "RUST PANIC: {info}\nBacktrace:\n{}\n---\n",
+            std::backtrace::Backtrace::force_capture()
+        );
+        append_crash_log(&text);
+    }));
+    let started_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    append_crash_log(&format!("START {started_ms}\n"));
+}
+
+#[cfg(not(target_os = "android"))]
+fn install_crash_logger() {}
+
 /// Application entry point. The engine entry macro generates the Android entry glue
 /// while the desktop binary in `src/main.rs` calls this function directly.
 #[bevy_main]
 pub fn main() {
+    install_crash_logger();
     // Mobile wants reactive/low-power friendly winit settings; desktop wants
     // a continuous loop while focused.
     let winit_settings = if cfg!(target_os = "android") {
