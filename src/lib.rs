@@ -209,6 +209,21 @@ fn install_crash_logger() {}
 pub fn main() {
     install_crash_logger();
     log_milestone("MAIN enter");
+    // The Android event loop can only be created once per process. A second
+    // native main call means the Activity was recreated while the process
+    // survived; building the app again would panic with RecreationAttempt.
+    // Exit cleanly instead so the next launch starts from a fresh process.
+    #[cfg(target_os = "android")]
+    {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static MAIN_CALLS: AtomicU32 = AtomicU32::new(0);
+        let call = MAIN_CALLS.fetch_add(1, Ordering::SeqCst) + 1;
+        log_milestone(&format!("MAIN call {call}"));
+        if call > 1 {
+            log_milestone("MAIN second call in one process: exiting");
+            std::process::exit(0);
+        }
+    }
     // Mobile wants reactive/low-power friendly winit settings; desktop wants
     // a continuous loop while focused.
     let winit_settings = if cfg!(target_os = "android") {

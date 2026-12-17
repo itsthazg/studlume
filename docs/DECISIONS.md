@@ -255,8 +255,11 @@ Important engineering decisions for `studlume`.
   user reopens the app, a second `android_main` call panics with
   `RecreationAttempt`. Ending the process with the Activity guarantees the
   next launch starts fresh.
-  `MainActivity` also listens for `fontScale`, `touchscreen` and `colorMode`
-  config changes so these do not recreate the Activity.
+  `MainActivity` also listens for `fontScale`, `touchscreen`, `colorMode`,
+  `mcc` and `mnc` config changes so these do not recreate the Activity.
+  As a last resort, a second native `main` call in one process logs
+  `MAIN second call` and exits the process instead of panicking inside the
+  event-loop builder.
 - Crash diagnostics: native `START` lines include the process id; native
   milestones (`MAIN enter`, `MAIN plugins built`, `STATE Boot/Loading/Playing`)
   and the Activity lifecycle (`JAVA onCreate/onStart/onResume/onPause/onStop/onDestroy`
