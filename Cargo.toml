@@ -16,6 +16,9 @@ name = "studlume"
 path = "src/main.rs"
 
 [dependencies]
+# Direct dependency only to enable the GL backend feature on Android,
+# where the Vulkan driver crashes on some mobile GPUs.
+bevy_render = { version = "0.20.1", features = ["gles"] }
 bevy = { version = "0.20.1", default-features = false, features = [
     "3d",
     "ui",

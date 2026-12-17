@@ -22,6 +22,10 @@ pub mod ui;
 
 use avian3d::prelude::*;
 use bevy::{prelude::*, window::WindowResolution, winit::WinitSettings};
+use bevy_render::{
+    RenderPlugin,
+    settings::{Backends, WgpuSettings},
+};
 
 use crate::constants::GRAVITY;
 
@@ -65,15 +69,29 @@ pub fn main() {
         WinitSettings::game()
     };
 
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "StudLume".into(),
-                resolution: WindowResolution::new(1280, 720),
-                ..default()
-            }),
+    let mut default_plugins = DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "StudLume".into(),
+            resolution: WindowResolution::new(1280, 720),
             ..default()
-        }))
+        }),
+        ..default()
+    });
+    if cfg!(target_os = "android") {
+        // The Vulkan path crashes during renderer creation on some mobile
+        // GPUs; the GL backend is the stable route on Android.
+        default_plugins = default_plugins.set(RenderPlugin {
+            render_creation: WgpuSettings {
+                backends: Some(Backends::GL),
+                ..default()
+            }
+            .into(),
+            ..default()
+        });
+    }
+
+    App::new()
+        .add_plugins(default_plugins)
         .insert_resource(winit_settings)
         .init_state::<AppState>()
         .insert_resource(ClearColor(Color::srgb(0.42, 0.62, 0.88)))

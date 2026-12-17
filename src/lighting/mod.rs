@@ -23,6 +23,7 @@ use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, Skybox},
+    material::AlphaMode,
     pbr::ScreenSpaceAmbientOcclusion,
     post_process::{bloom::Bloom, effect_stack::Vignette},
     prelude::*,
@@ -49,6 +50,15 @@ pub const SKYBOX_BASE_BRIGHTNESS: f32 = 1000.0;
 pub const FOG_DENSITY_PER_UNIT: f32 = 0.012;
 /// Bloom intensity at `bloom = 1.0`.
 pub const BLOOM_MAX_INTENSITY: f32 = 0.8;
+/// Punchy saturation applied through color grading (1.0 = neutral).
+pub const COLOR_SATURATION: f32 = 1.18;
+
+/// Heavy post effects (bloom, vignette, FXAA, SSAO) stay off on Android,
+/// where several of their passes crash on mobile GPU drivers; tone mapping
+/// and fog still apply there.
+pub fn post_effects_allowed() -> bool {
+    !cfg!(target_os = "android")
+}
 
 /// How many hours a full day takes at the default cycle speed (10 minutes).
 pub const DEFAULT_DAY_LENGTH_SECONDS: f32 = 600.0;
@@ -585,10 +595,14 @@ impl Plugin for LightingPlugin {
                     setup_celestial_lights,
                     setup_sky_image,
                     setup_ambient_particles,
+                    setup_sun_flare,
                 ),
             )
             .add_systems(Update, apply_lighting.in_set(GameSet::Lighting))
-            .add_systems(Update, update_ambient_particles.in_set(GameSet::Lighting));
+            .add_systems(
+                Update,
+                (update_ambient_particles, update_sun_flare).in_set(GameSet::Lighting),
+            );
     }
 }
 
@@ -803,7 +817,8 @@ fn apply_lighting(
             density: lighting.fog.clamp(0.0, 1.0) * FOG_DENSITY_PER_UNIT,
         };
 
-        let bloom_wanted = quality.bloom_enabled() && lighting.bloom > 0.001;
+        let bloom_wanted =
+            post_effects_allowed() && quality.bloom_enabled() && lighting.bloom > 0.001;
         let desired_intensity =
             (lighting.bloom * BLOOM_MAX_INTENSITY).clamp(0.0, BLOOM_MAX_INTENSITY);
         match bloom {
@@ -846,14 +861,18 @@ fn apply_lighting(
         }
         match grading {
             Some(mut active_grading) => {
-                if active_grading.global.exposure != lighting.exposure {
+                if active_grading.global.exposure != lighting.exposure
+                    || active_grading.global.post_saturation != COLOR_SATURATION
+                {
                     active_grading.global.exposure = lighting.exposure;
+                    active_grading.global.post_saturation = COLOR_SATURATION;
                 }
             }
             None => {
                 commands.entity(entity).insert(ColorGrading {
                     global: ColorGradingGlobal {
                         exposure: lighting.exposure,
+                        post_saturation: COLOR_SATURATION,
                         ..default()
                     },
                     ..default()
@@ -861,8 +880,9 @@ fn apply_lighting(
             }
         }
 
-        // Vignette post effect (quality-gated).
-        let vignette_wanted = quality.vignette_enabled() && lighting.vignette > 0.001;
+        // Vignette post effect (quality-gated, off on Android).
+        let vignette_wanted =
+            post_effects_allowed() && quality.vignette_enabled() && lighting.vignette > 0.001;
         match vignette {
             Some(mut active_vignette) => {
                 if vignette_wanted {
@@ -883,29 +903,32 @@ fn apply_lighting(
             }
         }
 
-        // FXAA smoothing where MSAA is off, SSAO on High only.
+        // FXAA smoothing where MSAA is off, SSAO on High only; both off on
+        // Android together with the other heavy post passes.
+        let fxaa_wanted = post_effects_allowed() && quality.fxaa_enabled();
         match fxaa {
             Some(_) => {
-                if !quality.fxaa_enabled() {
+                if !fxaa_wanted {
                     commands.entity(entity).remove::<Fxaa>();
                 }
             }
             None => {
-                if quality.fxaa_enabled() {
+                if fxaa_wanted {
                     commands.entity(entity).insert(Fxaa::default());
                 }
             }
         }
+        let ssao_wanted = post_effects_allowed() && quality.ssao_enabled();
         match ssao {
             Some(_) => {
-                if !quality.ssao_enabled() {
+                if !ssao_wanted {
                     commands
                         .entity(entity)
                         .remove::<ScreenSpaceAmbientOcclusion>();
                 }
             }
             None => {
-                if quality.ssao_enabled() {
+                if ssao_wanted {
                     commands
                         .entity(entity)
                         .insert(ScreenSpaceAmbientOcclusion::default());
@@ -1041,6 +1064,130 @@ fn update_ambient_particles(
     }
 }
 
+/// Additive sun-flare billboard placed toward the sun each frame.
+#[derive(Component, Debug)]
+struct SunFlare;
+
+/// Shared additive material for the sun flare; emissive intensity is
+/// animated by sun visibility.
+#[derive(Resource, Debug)]
+struct SunFlareMaterial {
+    handle: Handle<StandardMaterial>,
+}
+
+/// Soft radial disc texture (white center fading to black edges) used as
+/// the flare's emissive map, so additive blending needs no alpha channel.
+fn build_soft_disc_image() -> Image {
+    const SIZE: u32 = 64;
+    let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
+    let center = (SIZE as f32 - 1.0) / 2.0;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let dist = (dx * dx + dy * dy).sqrt() / center;
+            let falloff = (1.0 - dist).clamp(0.0, 1.0).powi(2);
+            let value = (falloff * 255.0 + 0.5) as u8;
+            let offset = ((y * SIZE + x) * 4) as usize;
+            data[offset] = value;
+            data[offset + 1] = value;
+            data[offset + 2] = value;
+            data[offset + 3] = 255;
+        }
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::linear());
+    image
+}
+
+fn setup_sun_flare(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let disc = images.add(build_soft_disc_image());
+    let material = materials.add(StandardMaterial {
+        base_color: Color::BLACK,
+        emissive: LinearRgba::new(0.0, 0.0, 0.0, 1.0),
+        emissive_texture: Some(disc),
+        alpha_mode: AlphaMode::Add,
+        cull_mode: None,
+        ..default()
+    });
+    commands.insert_resource(SunFlareMaterial {
+        handle: material.clone(),
+    });
+    let mesh = meshes.add(Plane3d::new(Vec3::Z, Vec2::splat(11.0)).mesh());
+    commands.spawn((
+        Name::new("Sun Flare"),
+        SunFlare,
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+        Transform::from_xyz(0.0, -100.0, 0.0),
+        Visibility::Hidden,
+    ));
+}
+
+/// How visible the sun flare is: fades in as the sun enters the view,
+/// stronger near the screen center, off at Low quality.
+fn sun_flare_visibility(
+    camera_forward: Vec3,
+    sun_dir: Vec3,
+    day: f32,
+    quality: QualityPreset,
+) -> f32 {
+    if matches!(quality, QualityPreset::Low) {
+        return 0.0;
+    }
+    let align = camera_forward
+        .normalize_or_zero()
+        .dot(sun_dir)
+        .clamp(-1.0, 1.0);
+    smoothstep(0.55, 0.95, align) * smoothstep(-0.08, 0.04, sun_dir.y) * (0.3 + 0.7 * day)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_sun_flare(
+    lighting: Res<Lighting>,
+    flare_material: Res<SunFlareMaterial>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    cameras: Query<&Transform, (With<MainCamera>, Without<SunFlare>)>,
+    mut flares: Query<(&mut Transform, &mut Visibility), With<SunFlare>>,
+) {
+    let (Ok(camera_transform), Ok((mut transform, mut visibility))) =
+        (cameras.single(), flares.single_mut())
+    else {
+        return;
+    };
+    let params = sky_params(lighting.clock_time);
+    let forward = camera_transform.rotation * Vec3::NEG_Z;
+    let visibility_strength =
+        sun_flare_visibility(forward, params.sun_dir, params.day, lighting.quality);
+    let camera_pos = camera_transform.translation;
+    *transform = Transform::from_translation(camera_pos + params.sun_dir * 70.0)
+        .looking_at(camera_pos, Vec3::Y);
+    *visibility = if visibility_strength > 0.01 {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+    if let Some(mut material) = materials.get_mut(&flare_material.handle) {
+        let intensity = 2.2 * visibility_strength * lighting.brightness.max(0.0);
+        material.emissive = LinearRgba::new(intensity, intensity * 0.82, intensity * 0.55, 1.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1130,6 +1277,29 @@ mod tests {
         assert!(!low.vignette_enabled() && medium.vignette_enabled() && high.vignette_enabled());
         assert!(!low.fxaa_enabled() && medium.fxaa_enabled() && !high.fxaa_enabled());
         assert!(!low.ssao_enabled() && !medium.ssao_enabled() && high.ssao_enabled());
+    }
+
+    #[test]
+    fn sun_flare_fades_in_toward_the_sun() {
+        let sun = Vec3::new(0.0, 0.8, 0.0).normalize();
+        // Looking straight at the sun in daylight: fully visible.
+        let facing = sun_flare_visibility(sun, sun, 1.0, QualityPreset::Medium);
+        assert!(
+            facing > 0.9,
+            "facing the sun should show the flare: {facing}"
+        );
+        // Looking away: no flare.
+        assert_eq!(
+            sun_flare_visibility(-sun, sun, 1.0, QualityPreset::Medium),
+            0.0
+        );
+        // Sun below the horizon: no flare.
+        assert_eq!(
+            sun_flare_visibility(Vec3::Z, Vec3::NEG_Y, 0.0, QualityPreset::High),
+            0.0
+        );
+        // Low quality never shows it.
+        assert_eq!(sun_flare_visibility(sun, sun, 1.0, QualityPreset::Low), 0.0);
     }
 
     #[test]
