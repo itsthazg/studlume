@@ -617,7 +617,8 @@ fn setup_celestial_lights(mut commands: Commands) {
         DirectionalLight {
             color: Color::WHITE,
             illuminance: SUN_MAX_ILLUMINANCE,
-            shadow_maps_enabled: true,
+            // Android GLES stays without real-time shadow maps.
+            shadow_maps_enabled: !cfg!(target_os = "android"),
             ..default()
         },
         Transform::from_xyz(20.0, 50.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -738,7 +739,8 @@ fn apply_lighting(
         light.illuminance = SUN_MAX_ILLUMINANCE * params.day * brightness;
         let [r, g, b] = sun_color(params.twilight);
         light.color = Color::srgb(r, g, b);
-        light.shadow_maps_enabled = params.day > 0.01;
+        // Android GLES keeps shadow maps disabled.
+        light.shadow_maps_enabled = !cfg!(target_os = "android") && params.day > 0.01;
         let dir = params.sun_dir.normalize_or_zero();
         *transform = Transform::from_translation(dir * 50.0).looking_at(Vec3::ZERO, Vec3::Y);
         if quality_changed {

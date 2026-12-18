@@ -279,6 +279,24 @@ Important engineering decisions for `studlume`.
   that file logs `FATAL SIGNAL <n>` (SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE)
   for driver crashes that bypass Rust's panic hook. The entry screen shows
   the installed version above the logs.
+- Android tracing capture: a custom `LogPlugin` layer appends `ERROR` events
+  from every target and `WARN` events from rendering/windowing targets
+  (`bevy_render`, `bevy_pbr`, `bevy_core_pipeline`, `bevy_winit`, `winit`,
+  `wgpu`, `naga`) to `rust-crash.log` as `LOG <level> <target>: <message>`
+  lines, and the log filter raises `wgpu` from `error` to `warn` so driver
+  diagnostics are included. This is needed because renderer errors are logged
+  and converted to `AppExit::Error` without panicking. The native side also
+  logs `MAIN run`, the first update-loop frames (`FRAME 1..3`) and the value
+  returned by `app.run()` (`EXIT <AppExit>`), so a silent exit is traceable
+  to renderer setup, first-frame rendering or event-loop shutdown. The entry
+  screen shows up to 12000 characters starting at the most recent
+  `LAUNCHER <version>` marker so the latest failure is not cut off by older
+  attempts.
+- Android GLES uses conservative rendering: the main camera stays on the LDR
+  swapchain (no `Hdr` component, so the tonemapping/color-grading pass is
+  skipped and bloom remains unavailable) and directional real-time shadow
+  maps stay disabled, while desktop keeps HDR, tone mapping, bloom and
+  shadows. Heavy post effects were already disabled on Android.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*` publishes

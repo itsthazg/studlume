@@ -21,7 +21,7 @@ pub mod templates;
 pub mod ui;
 
 use avian3d::prelude::*;
-use bevy::{prelude::*, window::WindowResolution, winit::WinitSettings};
+use bevy::{log::LogPlugin, prelude::*, window::WindowResolution, winit::WinitSettings};
 use bevy_render::{
     RenderPlugin,
     settings::{Backends, Gles3MinorVersion, WgpuSettings},
@@ -97,6 +97,124 @@ pub(crate) fn log_milestone(text: &str) {
     append_crash_log(&format!("{text}\n"));
     #[cfg(not(target_os = "android"))]
     let _ = text;
+}
+
+/// Persist rendering errors and warnings into `rust-crash.log` on Android.
+///
+/// Renderer failures in the engine are reported through tracing and then
+/// turn into an `AppExit`, without a Rust panic or fatal signal. This layer
+/// captures those messages in the same file as the lifecycle milestones so
+/// the entry screen can display the exact cause.
+#[cfg(target_os = "android")]
+mod android_log_capture {
+    use std::fmt::Write as _;
+
+    use bevy::log::{
+        tracing::{
+            Event, Level, Subscriber,
+            field::{Field, Visit},
+        },
+        tracing_subscriber::layer::{Context, Layer},
+    };
+
+    use super::append_crash_log;
+
+    /// Targets whose `WARN` events are captured alongside every `ERROR`.
+    const WARN_TARGETS: &[&str] = &[
+        "bevy_render",
+        "bevy_pbr",
+        "bevy_core_pipeline",
+        "bevy_winit",
+        "winit",
+        "wgpu",
+        "naga",
+    ];
+
+    #[derive(Default)]
+    struct EventMessage {
+        message: String,
+        fields: String,
+    }
+
+    impl Visit for EventMessage {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                let _ = write!(self.message, "{value:?}");
+            } else {
+                if !self.fields.is_empty() {
+                    self.fields.push(' ');
+                }
+                let _ = write!(self.fields, "{}={value:?}", field.name());
+            }
+        }
+    }
+
+    fn should_capture(level: &Level, target: &str) -> bool {
+        match *level {
+            Level::ERROR => true,
+            Level::WARN => WARN_TARGETS.iter().any(|prefix| target.starts_with(prefix)),
+            _ => false,
+        }
+    }
+
+    pub(super) struct CaptureLayer;
+
+    impl<S: Subscriber> Layer<S> for CaptureLayer {
+        fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+            let meta = event.metadata();
+            if !should_capture(meta.level(), meta.target()) {
+                return;
+            }
+            let mut message = EventMessage::default();
+            event.record(&mut message);
+            let fields = if message.fields.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", message.fields)
+            };
+            append_crash_log(&format!(
+                "LOG {} {}: {}{}\n",
+                meta.level(),
+                meta.target(),
+                message.message,
+                fields
+            ));
+        }
+    }
+}
+
+/// Extra tracing layer for the engine's log plugin: persists renderer
+/// diagnostics on Android and is a no-op everywhere else.
+fn android_log_layer(_app: &mut App) -> Option<bevy::log::BoxedLayer> {
+    #[cfg(target_os = "android")]
+    {
+        Some(Box::new(android_log_capture::CaptureLayer))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// Engine logging with the crash-log capture layer and renderer warnings
+/// (not just errors) enabled so GPU setup problems reach `rust-crash.log`.
+fn log_plugin() -> LogPlugin {
+    let mut plugin = LogPlugin {
+        custom_layer: android_log_layer,
+        ..default()
+    };
+    plugin.filter = plugin.filter.replace("wgpu=error", "wgpu=warn");
+    plugin
+}
+
+/// Log the first few update-loop frames so a crash before/after the first
+/// rendered frame can be told apart from a failure during plugin setup.
+fn log_startup_frames(mut frames: Local<u32>) {
+    *frames += 1;
+    let frame = *frames;
+    if frame <= 3 {
+        log_milestone(&format!("FRAME {frame}"));
+    }
 }
 
 /// Raw descriptor of the crash log kept open for the fatal-signal handler.
@@ -242,14 +360,16 @@ pub fn main() {
         WinitSettings::game()
     };
 
-    let mut default_plugins = DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: "StudLume".into(),
-            resolution: WindowResolution::new(1280, 720),
+    let mut default_plugins = DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "StudLume".into(),
+                resolution: WindowResolution::new(1280, 720),
+                ..default()
+            }),
             ..default()
-        }),
-        ..default()
-    });
+        })
+        .set(log_plugin());
     if let Some(backends) = platform_backends() {
         default_plugins = default_plugins.set(RenderPlugin {
             render_creation: WgpuSettings {
@@ -290,7 +410,10 @@ pub fn main() {
             input::InputPlugin,
             ui::UiPlugin,
             loading::LoadingPlugin,
-        ));
+        ))
+        .add_systems(Last, log_startup_frames);
     log_milestone("MAIN plugins built");
-    app.run();
+    log_milestone("MAIN run");
+    let exit = app.run();
+    log_milestone(&format!("EXIT {exit:?}"));
 }

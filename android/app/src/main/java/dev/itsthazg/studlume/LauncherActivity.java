@@ -36,7 +36,7 @@ public class LauncherActivity extends Activity {
     private static final String KEY_ATTEMPTS = "attempts";
     private static final String KEY_LAST_ATTEMPT = "last_attempt_ms";
     private static final int MAX_ATTEMPTS = 2;
-    private static final int MAX_LOG_CHARS = 6000;
+    private static final int MAX_LOG_CHARS = 12000;
 
     private TextView status;
     private Button retry;
@@ -166,8 +166,14 @@ public class LauncherActivity extends Activity {
             return "";
         }
         String all = builder.toString();
+        int latestLaunch = all.lastIndexOf("LAUNCHER " + versionLabel());
+        if (latestLaunch >= 0) {
+            // Prefer the start of the most recent launch so the native error
+            // is not cut off by older attempts.
+            all = all.substring(latestLaunch);
+        }
         return all.length() > MAX_LOG_CHARS
-                ? all.substring(all.length() - MAX_LOG_CHARS)
+                ? all.substring(0, MAX_LOG_CHARS)
                 : all;
     }
 

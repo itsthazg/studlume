@@ -5,7 +5,7 @@
 //! right-mouse drag on desktop); distance is driven by
 //! [`PlayerInput::zoom_delta`] (pinch on mobile, mouse wheel on desktop).
 
-use bevy::{camera::Hdr, light::Skybox, prelude::*, time::Virtual};
+use bevy::{light::Skybox, prelude::*, time::Virtual};
 
 use crate::{GameSet, constants::studs, input::PlayerInput, player::Player};
 
@@ -186,23 +186,27 @@ fn spawn_camera(mut commands: Commands) {
     let mut position = focus + orbit_offset(orbit.yaw, orbit.pitch, orbit.distance);
     position.y = position.y.max(MIN_CAMERA_HEIGHT);
 
-    commands.spawn((
-        Name::new("Main Camera"),
-        MainCamera,
-        orbit,
-        Camera3d::default(),
-        // HDR is required for bloom; lighting quality presets manage MSAA,
-        // skybox, fog and bloom values every frame.
-        Hdr,
-        Msaa::Off,
-        Skybox::default(),
-        DistanceFog::default(),
-        Projection::Perspective(PerspectiveProjection {
-            fov: CAMERA_FOV_DEGREES.to_radians(),
-            ..default()
-        }),
-        Transform::from_translation(position).looking_at(focus, Vec3::Y),
-    ));
+    commands
+        .spawn((
+            Name::new("Main Camera"),
+            MainCamera,
+            orbit,
+            Camera3d::default(),
+            // Lighting quality presets manage MSAA, skybox, fog and bloom
+            // values every frame.
+            Msaa::Off,
+            Skybox::default(),
+            DistanceFog::default(),
+            Projection::Perspective(PerspectiveProjection {
+                fov: CAMERA_FOV_DEGREES.to_radians(),
+                ..default()
+            }),
+            Transform::from_translation(position).looking_at(focus, Vec3::Y),
+        ))
+        // HDR targets are required for bloom on desktop. Android stays on
+        // the LDR swapchain because several mobile GLES drivers mishandle
+        // half-float render passes.
+        .insert_if(bevy::camera::Hdr, || !cfg!(target_os = "android"));
 }
 
 type PlayerTransformQuery<'w, 's> =
