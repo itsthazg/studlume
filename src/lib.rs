@@ -181,6 +181,13 @@ fn install_signal_logger() {
     }
 }
 
+/// Version code injected by the Android build, used to label crash logs.
+#[cfg(target_os = "android")]
+const BUILD_CODE: &str = match option_env!("STUDLUME_VERSION_CODE") {
+    Some(code) => code,
+    None => "dev",
+};
+
 /// Record this native startup (and any later panic with backtrace) so the
 /// entry screen can show why the game died instead of vanishing silently.
 #[cfg(target_os = "android")]
@@ -197,7 +204,10 @@ fn install_crash_logger() {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    append_crash_log(&format!("START {started_ms} pid={}\n", std::process::id()));
+    append_crash_log(&format!(
+        "START {started_ms} pid={} build={BUILD_CODE}\n",
+        std::process::id()
+    ));
 }
 
 #[cfg(not(target_os = "android"))]

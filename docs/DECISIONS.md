@@ -246,6 +246,12 @@ Important engineering decisions for `studlume`.
   enter the game. The application id is `dev.itsthazg.studlume` and the
   native library name is `studlume`, matching the cdylib target and the
   `android.app.lib_name` manifest entry.
+- `MainActivity` uses `launchMode="singleTask"` so reopening the app while
+  the game is already running delivers `onNewIntent` to the existing
+  Activity instead of creating a second Activity and a second engine event
+  loop. `LauncherActivity` uses `singleTop` and the same `configChanges`
+  list so a configuration change on the entry screen does not start an
+  extra launch attempt.
 - `MainActivity.onDestroy()` logs the lifecycle line and kills the app
   process before calling `super.onDestroy()`, except during configuration
   changes (`isChangingConfigurations()`), where Android recreates the
@@ -256,21 +262,29 @@ Important engineering decisions for `studlume`.
   `RecreationAttempt`. Ending the process with the Activity guarantees the
   next launch starts fresh.
   `MainActivity` also listens for `fontScale`, `touchscreen`, `colorMode`,
-  `mcc` and `mnc` config changes so these do not recreate the Activity.
+  `mcc`, `mnc` and `grammaticalGender` config changes so these do not
+  recreate the Activity.
   As a last resort, a second native `main` call in one process logs
   `MAIN second call` and exits the process instead of panicking inside the
   event-loop builder.
-- Crash diagnostics: native `START` lines include the process id; native
-  milestones (`MAIN enter`, `MAIN plugins built`, `STATE Boot/Loading/Playing`)
-  and the Activity lifecycle (`JAVA onCreate/onStart/onResume/onPause/onStop/onDestroy`
+- Crash diagnostics: native `START` lines include the process id and the
+  build's `versionCode` (baked in through `STUDLUME_VERSION_CODE`), and the
+  launcher writes `LAUNCHER <versionName> (versionCode <n>)` plus
+  `LAUNCHER attempt=<n>` before forwarding, so a log from an older APK is
+  immediately recognizable. Native milestones (`MAIN enter`,
+  `MAIN plugins built`, `STATE Boot/Loading/Playing`) and the Activity
+  lifecycle (`JAVA onCreate/onStart/onResume/onPause/onStop/onNewIntent/onDestroy`
   with finishing/config-change flags) are appended to `rust-crash.log`, so a
   silent process death can be located. A `sigaction` handler kept open on
   that file logs `FATAL SIGNAL <n>` (SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE)
-  for driver crashes that bypass Rust's panic hook.
+  for driver crashes that bypass Rust's panic hook. The entry screen shows
+  the installed version above the logs.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*` publishes
-  a GitHub Release with the APK attached. Release signing uses the debug key
+  a GitHub Release with the APK attached as
+  `studlume-<versionName>-v<versionCode>.apk` so different builds cannot be
+  confused when downloading. Release signing uses the debug key
   unless the keystore secrets are configured, and the signing inputs are read
   from environment variables in `android/app/build.gradle`. No keystore is
   committed to the repository.

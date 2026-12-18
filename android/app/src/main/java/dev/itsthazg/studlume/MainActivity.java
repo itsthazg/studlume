@@ -1,5 +1,6 @@
 package dev.itsthazg.studlume;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Process;
 import android.view.View;
@@ -28,8 +29,9 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        log("JAVA onCreate begin version=" + BuildConfig.VERSION_CODE);
         super.onCreate(savedInstanceState);
-        log("JAVA onCreate");
+        log("JAVA onCreate end");
     }
 
     @Override
@@ -54,6 +56,15 @@ public class MainActivity extends GameActivity {
     protected void onStop() {
         log("JAVA onStop");
         super.onStop();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // With launchMode="singleTask", reopening the app while the game is
+        // already running lands here instead of creating a second Activity
+        // and a second engine event loop.
+        log("JAVA onNewIntent");
     }
 
     @Override

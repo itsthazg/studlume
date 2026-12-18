@@ -127,7 +127,11 @@ Releases are built by GitHub Actions (`.github/workflows/android.yml`), which
 runs format/clippy/tests, builds the release `cdylib` for `arm64-v8a` with
 `cargo-ndk`, packages it with Gradle 8.13 / AGP 8.13.2, and uploads the APK as a workflow
 artifact. Pushing a `v*` tag also creates a GitHub Release with the APK
-attached. To sign release builds with a real key instead of the debug key, add
+attached as `studlume-<versionName>-v<versionCode>.apk`. The installed
+version is shown at the top of the entry screen and written to
+`rust-crash.log` as `LAUNCHER ...` and `START ... build=<versionCode>`, so a
+log can be matched to the exact APK that produced it. To sign release builds
+with a real key instead of the debug key, add
 the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets.
 

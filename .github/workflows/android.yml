@@ -84,6 +84,10 @@ jobs:
           export ANDROID_NDK_HOME="$SDK/ndk/${NDK_VERSION}"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           test -d "$ANDROID_NDK_HOME"
+          export STUDLUME_VERSION_CODE="$(sed -n 's/.*versionCode \([0-9]*\).*/\1/p' android/app/build.gradle | head -1)"
+          test -n "$STUDLUME_VERSION_CODE"
+          # Force a rebuild so the version code is baked into the log line.
+          touch src/lib.rs
           cargo ndk -t arm64-v8a -P 28 -o android/app/src/main/jniLibs build --release --lib
           ls -la android/app/src/main/jniLibs/arm64-v8a
 
@@ -152,13 +156,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: studlume-apk
           path: dist
 
       - name: Rename APK for release
-        run: mv dist/studlume.apk "dist/studlume-${GITHUB_REF_NAME#v}.apk"
+        run: |
+          VERSION_CODE=$(sed -n 's/.*versionCode \([0-9]*\).*/\1/p' android/app/build.gradle | head -1)
+          mv dist/studlume.apk "dist/studlume-${GITHUB_REF_NAME#v}-v${VERSION_CODE}.apk"
 
       - name: Create release with APK asset
         env:

@@ -3,6 +3,7 @@ package dev.itsthazg.studlume;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -49,6 +50,9 @@ public class LauncherActivity extends Activity {
             appendLog("java-crash.log", "JAVA CRASH:\n" + trace + "\n---\n");
             runOnUiThread(() -> showError("Lỗi Java khi mở game:\n" + trace));
         });
+        // The first line of every attempt names the installed build, so a log
+        // from an older APK can never be mistaken for the current one.
+        appendLog("rust-crash.log", "LAUNCHER " + versionLabel() + "\n");
         forwardOrShowError();
     }
 
@@ -107,13 +111,15 @@ public class LauncherActivity extends Activity {
             String log = readTail(new File(getExternalFilesDir(null), "rust-crash.log"));
             String javaLog = readTail(new File(getExternalFilesDir(null), "java-crash.log"));
             showError(
-                    "App vẫn lỗi khi mở (native).\n\n"
+                    "StudLume " + versionLabel() + "\n\n"
+                            + "App vẫn lỗi khi mở (native).\n\n"
                             + "Log native:\n"
                             + (log.isEmpty() ? "(chưa có log native)" : log)
                             + "\n\nLog Java:\n"
                             + (javaLog.isEmpty() ? "(không có)" : javaLog));
             return;
         }
+        appendLog("rust-crash.log", "LAUNCHER attempt=" + (attempts + 1) + "\n");
         prefs.edit()
                 .putInt(KEY_ATTEMPTS, attempts + 1)
                 .putLong(KEY_LAST_ATTEMPT, System.currentTimeMillis())
@@ -135,6 +141,15 @@ public class LauncherActivity extends Activity {
 
     private long lastModified(File file) {
         return file.exists() ? file.lastModified() : 0L;
+    }
+
+    private String versionLabel() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName + " (versionCode " + info.versionCode + ")";
+        } catch (Exception e) {
+            return "unknown version";
+        }
     }
 
     private String readTail(File file) {
