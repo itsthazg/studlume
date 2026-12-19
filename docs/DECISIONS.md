@@ -345,6 +345,10 @@ Important engineering decisions for `studlume`.
   unless the keystore secrets are configured, and the signing inputs are read
   from environment variables in `android/app/build.gradle`. No keystore is
   committed to the repository.
+- The current release is `v0.1.0` (`versionName "0.1.0"`,
+  `versionCode 18`), matching the Cargo package version `0.1.0`. The earlier
+  `v0.0.1` and `v0.0.11` releases/tags were removed so `v0.1.0` is the only
+  published build.
 
 ## Boot, loading and main menu
 
