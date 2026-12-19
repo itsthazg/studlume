@@ -275,7 +275,12 @@ Important engineering decisions for `studlume`.
   `MAIN plugins built`, `STATE Boot/Loading/Playing`) and the Activity
   lifecycle (`JAVA onCreate/onStart/onResume/onPause/onStop/onNewIntent/onDestroy`
   with finishing/config-change flags) are appended to `rust-crash.log`, so a
-  silent process death can be located. A `sigaction` handler kept open on
+  silent process death can be located. `MainActivity` also logs every
+  `finish()` call with its Java stack trace and window focus changes, and
+  includes `isFinishing()` on `onPause`/`onStop`, so a native event-loop exit
+  (`EXIT` followed by the `GameActivity_finish` request) can be told apart
+  from the Activity being finished by Android or user input (a `JAVA finish()`
+  trace without a preceding native `EXIT`). A `sigaction` handler kept open on
   that file logs `FATAL SIGNAL <n>` (SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE)
   for driver crashes that bypass Rust's panic hook. The entry screen shows
   the installed version above the logs.

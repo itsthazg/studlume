@@ -11,6 +11,7 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.io.StringWriter;
 
 /**
  * Hosts the engine surface inside a GameActivity.
@@ -48,14 +49,32 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onPause() {
-        log("JAVA onPause");
+        log("JAVA onPause finishing=" + isFinishing());
         super.onPause();
     }
 
     @Override
     protected void onStop() {
-        log("JAVA onStop");
+        log("JAVA onStop finishing=" + isFinishing());
         super.onStop();
+    }
+
+    /**
+     * Records who asks the Activity to finish. A native event-loop exit asks
+     * through GameActivity_finish (after the native EXIT line); a Back press,
+     * another component or the system finishing the task shows up here
+     * without a preceding native EXIT line.
+     */
+    @Override
+    public void finish() {
+        log("JAVA finish() called\n" + stackTrace(new Throwable()));
+        super.finish();
+    }
+
+    private static String stackTrace(Throwable throwable) {
+        StringWriter writer = new StringWriter();
+        throwable.printStackTrace(new PrintWriter(writer));
+        return writer.toString();
     }
 
     @Override
@@ -87,6 +106,7 @@ public class MainActivity extends GameActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        log("JAVA focus hasFocus=" + hasFocus);
         if (hasFocus) {
             hideSystemUi();
         }
