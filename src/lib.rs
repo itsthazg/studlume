@@ -24,7 +24,8 @@ use avian3d::prelude::*;
 use bevy::{log::LogPlugin, prelude::*, window::WindowResolution, winit::WinitSettings};
 use bevy_render::{
     RenderPlugin,
-    settings::{Backends, Gles3MinorVersion, WgpuSettings},
+    renderer::{RenderAdapterInfo, RenderDevice},
+    settings::{Backends, Gles3MinorVersion, WgpuLimits, WgpuSettings},
 };
 
 use crate::constants::GRAVITY;
@@ -66,6 +67,28 @@ fn platform_backends() -> Option<Backends> {
         Some(Backends::DX12)
     } else {
         None
+    }
+}
+
+/// Extra device-limit constraints requested on Android GLES.
+///
+/// Bevy decides between storage buffers and its uniform-buffer fallback by
+/// checking `max_storage_buffers_per_shader_stage`. wgpu's GLES backend can
+/// report a non-zero value from the fragment-stage storage-block count even
+/// when the adapter lacks `DownlevelFlags::VERTEX_STORAGE` (observed on
+/// Mali-G57 MC3: fragment storage blocks are reported while vertex storage
+/// blocks are zero). Bevy then builds vertex-stage bind group layouts with
+/// storage buffers (`mesh_layout`, `mesh_view_layout`, prepass layouts),
+/// wgpu rejects them during validation with `VERTEX_STORAGE` required, and
+/// the renderer's error handler exits the app in the first frames.
+///
+/// Constraining the limit to zero selects Bevy's uniform-buffer and dynamic
+/// offset path for every stage, so no vertex-stage storage buffer is
+/// requested. Desktop keeps the full adapter limits and storage-buffer path.
+fn android_constrained_limits() -> WgpuLimits {
+    WgpuLimits {
+        max_storage_buffers_per_shader_stage: 0,
+        ..WgpuLimits::defaults()
     }
 }
 
@@ -216,6 +239,29 @@ fn log_startup_frames(mut frames: Local<u32>) {
     let frame = *frames;
     if frame <= 3 || (frame <= 300 && frame.is_multiple_of(30)) {
         log_milestone(&format!("FRAME {frame}"));
+    }
+}
+
+/// Record the active adapter and device limits in the crash log so the next
+/// device log confirms which binding path the renderer selected.
+fn log_render_diagnostics(
+    device: Option<Res<RenderDevice>>,
+    adapter_info: Option<Res<RenderAdapterInfo>>,
+) {
+    if let Some(device) = device {
+        let limits = device.limits();
+        log_milestone(&format!(
+            "RENDER limits storage_buffers_per_stage={} uniform_buffers_per_stage={} uniform_binding_size={}",
+            limits.max_storage_buffers_per_shader_stage,
+            limits.max_uniform_buffers_per_shader_stage,
+            limits.max_uniform_buffer_binding_size,
+        ));
+    }
+    if let Some(info) = adapter_info {
+        log_milestone(&format!(
+            "RENDER adapter {} backend={:?}",
+            info.name, info.backend
+        ));
     }
 }
 
@@ -373,15 +419,18 @@ pub fn main() {
         })
         .set(log_plugin());
     if let Some(backends) = platform_backends() {
+        let mut wgpu_settings = WgpuSettings {
+            backends: Some(backends),
+            // Automatic lets the driver pick the highest OpenGL ES 3.x
+            // version it supports (3.2 where available).
+            gles3_minor_version: Gles3MinorVersion::Automatic,
+            ..default()
+        };
+        if cfg!(target_os = "android") {
+            wgpu_settings.constrained_limits = Some(android_constrained_limits());
+        }
         default_plugins = default_plugins.set(RenderPlugin {
-            render_creation: WgpuSettings {
-                backends: Some(backends),
-                // Automatic lets the driver pick the highest OpenGL ES 3.x
-                // version it supports (3.2 where available).
-                gles3_minor_version: Gles3MinorVersion::Automatic,
-                ..default()
-            }
-            .into(),
+            render_creation: wgpu_settings.into(),
             ..default()
         });
     }
@@ -413,9 +462,30 @@ pub fn main() {
             ui::UiPlugin,
             loading::LoadingPlugin,
         ))
+        .add_systems(Startup, log_render_diagnostics)
         .add_systems(Last, log_startup_frames);
     log_milestone("MAIN plugins built");
     log_milestone("MAIN run");
     let exit = app.run();
     log_milestone(&format!("EXIT {exit:?}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_limits_select_uniform_buffer_path() {
+        let limits = android_constrained_limits();
+        assert_eq!(limits.max_storage_buffers_per_shader_stage, 0);
+        let defaults = WgpuLimits::defaults();
+        assert_eq!(
+            limits.max_uniform_buffers_per_shader_stage,
+            defaults.max_uniform_buffers_per_shader_stage
+        );
+        assert_eq!(
+            limits.max_uniform_buffer_binding_size,
+            defaults.max_uniform_buffer_binding_size
+        );
+    }
 }

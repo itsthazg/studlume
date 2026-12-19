@@ -306,6 +306,20 @@ Important engineering decisions for `studlume`.
   skipped and bloom remains unavailable) and directional real-time shadow
   maps stay disabled, while desktop keeps HDR, tone mapping, bloom and
   shadows. Heavy post effects were already disabled on Android.
+- Android requests `max_storage_buffers_per_shader_stage = 0` through
+  `WgpuSettings::constrained_limits` (other limits stay at their defaults,
+  clamped by `or_worse_values_from`). The v15 device log showed the real
+  startup failure on Mali-G57 MC3: `DownlevelFlags::VERTEX_STORAGE` is not
+  supported, yet wgpu's GLES backend reports a non-zero
+  `max_storage_buffers_per_shader_stage` from the fragment-stage block count,
+  so Bevy built `mesh_layout`, `mesh_view_layout` and prepass bind group
+  layouts with vertex-stage storage buffers and wgpu rejected them, turning
+  into a fatal `Validation RenderError` during frame 2. With the limit at
+  zero, Bevy takes its uniform-buffer/dynamic-offset fallback (the WebGL2
+  path) for mesh, metadata, skinning, clustering and visibility ranges, so no
+  vertex-stage storage buffer is requested. Desktop keeps the storage-buffer
+  path. A `RENDER limits ...` / `RENDER adapter ...` startup milestone logs
+  the chosen device limits on the next run.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*` publishes
