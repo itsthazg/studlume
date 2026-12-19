@@ -723,7 +723,7 @@ mod tests {
         assert!((fitted.y - landscape.y).abs() < 1e-3);
 
         // Portrait: fills the window, cropping overflow.
-        let portrait = Vec2::new(800.0, 600.0);
+        let portrait = Vec2::new(600.0, 800.0);
         let covered = artwork_size(portrait, image);
         assert!((covered.x / covered.y - image.x / image.y).abs() < 1e-4);
         assert!(covered.x >= portrait.x && covered.y >= portrait.y);
