@@ -7,8 +7,7 @@ a 3D engine and a physics library (exact crates and versions are declared in Car
 Everything in the world is procedural: meshes are built from primitives,
 materials are solid colors or runtime-generated grid textures and skybox
 cubemaps, and the UI uses the engine's built-in font. No game files are
-bundled or downloaded; the only bundled assets are the boot artwork and
-loading tips.
+bundled or downloaded; the only bundled assets are the boot artwork.
 
 ## Features
 
@@ -58,7 +57,7 @@ src/
   player/           R6 avatar, physics body, movement, animation, health, respawn
   camera/           Third-person orbit camera and SnapCamera
   input/            Unified PlayerInput; keyboard/mouse + touch gesture modules
-  loading/          Boot splash, loading screen (real progress) and main menu flow
+  loading/          Boot splash, loading screen and main menu flow
   lighting/         Lighting resource, sun/moon, procedural sky, fog, bloom,
                     quality presets and day/night cycle
   templates/        Template registry, shared procedural assets and loading;
@@ -78,15 +77,14 @@ System ordering in `Update` follows `GameSet`:
 The app starts `Boot -> Loading -> Playing`: opening it goes straight
 through the boot splash and loading screen into the 3D world, with no
 button presses. Boot plus loading takes about two seconds in total, then
-the screens fade out gradually into gameplay. The boot splash shows the
+the screens fade out gradually into gameplay. Both screens show only the
 full-screen `assets/studlume/boot_logo.png` artwork (the 540x1200 variant
-is only used when `BootConfig.use_full_logo` is disabled) and can be
-skipped with a tap after the first fraction of a second. The loading
-screen tracks real steps: the async logo load, parsing
-`assets/studlume/tips.txt`, the initial world spawn, and a short minimum
-display time. Timings, progress color and particle effects live in
-`BootConfig` (`src/loading/mod.rs`); tips are edited in the text file, one
-per line.
+is only used when `BootConfig.use_full_logo` is disabled), cover-fit with
+no loading bar, text, particles or overlay. The boot splash can still be
+skipped with a tap after the first fraction of a second. Behind the
+artwork the loading screen waits for the async logo load and a short
+minimum display time, with a timeout so a failed asset never hangs
+startup. Timings live in `BootConfig` (`src/loading/mod.rs`).
 
 ## Building and testing
 
@@ -126,8 +124,9 @@ current scope of this build rather than a legal certification.
 Releases are built by GitHub Actions (`.github/workflows/android.yml`), which
 runs format/clippy/tests, builds the release `cdylib` for `arm64-v8a` with
 `cargo-ndk`, packages it with Gradle 8.13 / AGP 8.13.2, and uploads the APK as a workflow
-artifact. Pushing a `v*` tag also creates a GitHub Release with the APK
-attached as `studlume-<versionName>-v<versionCode>.apk`. The installed
+artifact. Tag pushes and pushes to `main` publish or update the GitHub
+Release with the APK attached as
+`StudLume-<versionName>-arm64-v8a.apk`. The installed
 version is shown at the top of the entry screen and written to
 `rust-crash.log` as `LAUNCHER ...` and `START ... build=<versionCode>`, so a
 log can be matched to the exact APK that produced it. To sign release builds

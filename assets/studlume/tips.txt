@@ -1,9 +1,0 @@
-# Loading tips, one per line. Lines starting with # are ignored.
-Chạm màn hình sau giây đầu tiên để bỏ qua màn hình chào.
-Di chuyển bằng cần trái trên màn hình cảm ứng.
-Kéo ở phía bên phải màn hình để xoay góc nhìn.
-Chụm hai ngón tay để phóng to, thu nhỏ góc nhìn.
-Đừng quên ghé menu tạm dừng để đổi thế giới.
-Cờ xanh lá là điểm hồi sinh sau khi rơi xuống.
-Bật chế độ hiệu ứng thấp nếu máy nóng máy.
-Nhảy lên các bệ nổi để leo tới đích trong đường đua.

@@ -15,7 +15,7 @@ Important engineering decisions for `studlume`.
 - No game files (textures, models, fonts) are bundled. Every in-world visual
   is a procedural mesh, solid material, or runtime-generated image; UI uses
   the engine's built-in default font. The only bundled assets are the boot
-  artwork (`assets/studlume/boot_logo*.png`) and loading tips.
+  artwork (`assets/studlume/boot_logo*.png`).
 
 ## Units
 
@@ -119,8 +119,8 @@ Important engineering decisions for `studlume`.
 - Systems must not request overlapping mutable access to the same component
   through separate queries: Bevy panics with B0001 at system initialization.
   Give each query disjoint filters (`With<A>` vs `Without<A>`) or wrap them in
-  a `ParamSet` (used by `animate_r6_limbs`, `update_ambient_particles`, and
-  `update_loading`). A successful compile does not catch this; systems are
+  a `ParamSet` (used by `animate_r6_limbs` and `update_ambient_particles`).
+  A successful compile does not catch this; systems are
   validated when the app initializes its schedules.
 - `AppState { Boot, Loading, MainMenu, Playing, Paused }` (default `Boot`)
   lives in `lib.rs`.
@@ -139,6 +139,12 @@ Important engineering decisions for `studlume`.
   top-right ("PLAYERS - 1", "You"), health bar and 4-slot hotbar centered at
   the bottom (hotbar bottom margin 14 px, slots 56 px with 6 px gaps, width
   242 px).
+- `text_node()` already bundles `Pickable::IGNORE`; HUD builders must not
+  wrap it in another `Pickable::IGNORE` in the same tuple. The v19 device log
+  panicked on entering `Playing` because `chat_box()` and `hotbar_slot()` did
+  exactly that, producing a bundle with duplicate `Pickable` components. A
+  unit test spawns the full HUD bundle and every hotbar slot to guard against
+  duplicate components.
 - Hotbar selection: `HotbarSelection` resource; keys 1-4 (top row or numpad)
   or tapping a slot selects it. Selected slot carries `ButtonSelected`.
 - Buttons use the headless `ui_widgets::Button` + `ActivateOnPress`,
@@ -348,6 +354,17 @@ Important engineering decisions for `studlume`.
   before the first PBR world frame. Desktop keeps the engine shader
   untouched. `GilrsPlugin` is disabled on Android because GilRs has no
   Android backend and only produced a startup error log.
+- Android GLES shadow-map binding placeholders (v19 device log): Bevy's mesh
+  view bind group declares the point shadow texture as a cube array and the
+  directional shadow texture as a 2D array, while with real-time shadows
+  disabled the engine's fallback textures have 6 (`Cube`) and 1 (`D2`) layers.
+  wgpu-hal's GLES backend chooses the GL texture target from the layer count
+  and logged a nonfatal heuristic error for both bindings every frame. On
+  Android `AndroidGlesPlugin` creates minimal 1x1 depth placeholder textures
+  whose targets match the layout (12 layers -> `CubeArray`, 2 layers ->
+  `D2Array`) in `RenderStartup`, then replaces each view's
+  `ViewShadowBindings` after `prepare_lights` every frame. Shadows remain
+  disabled on Android; desktop keeps the engine's real shadow textures.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -361,7 +378,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 19`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 20`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
@@ -376,37 +393,32 @@ Important engineering decisions for `studlume`.
   stepping and the day cycle stay frozen behind the boot/loading screens;
   entering `Playing` resumes it.
 - The initial template spawn moved from `Startup` to
-  `OnEnter(AppState::Loading)` — it is a counted loading step and stays
-  hidden behind the loading screen.
-- Boot/loading timers (boot start, loading start, cross-fade, particle drift)
-  use `Time<Real>`, not default `Time`, because virtual time is paused outside
+  `OnEnter(AppState::Loading)` and stays hidden behind the loading screen.
+- Boot/loading timers (boot start, loading start, cross-fade) use
+  `Time<Real>`, not default `Time`, because virtual time is paused outside
   `Playing`/`Paused` and would freeze them. The logo handle is created via
   `FromWorld` while plugins are built, because the initial `OnEnter(Boot)`
   runs in `StateTransition` before `Startup`; chaining each `OnEnter` system
   group guarantees `begin_loading` initializes state before
-  `spawn_loading_screen` reads it. Once all real loading steps are done the
-  bar completes immediately and starts the fade instead of waiting for the
-  easing to converge.
-- Loading progress is the fraction of four real steps done (async logo
-  texture load through the asset server, tips parse, world spawn, minimum
-  display time), smoothed toward the true value; the bar never runs
-  on a fake timer. A load that fails or exceeds the 10s timeout marks the
-  logo step done, shows a notice, and continues instead of hanging.
+  `spawn_loading_screen` reads it.
+- The loading screen waits for real work: the async logo texture load through
+  the asset server and a minimum display time. A load that fails or exceeds
+  the 10s timeout marks the logo step done and continues silently so startup
+  never hangs. Boot plus minimum loading stays about two seconds in total,
+  then the flow fades straight into gameplay with no button presses.
 - Screens cross-fade through one persistent black overlay with cubic
-  easing. Both the boot splash and the loading background show the full
-  icon_boot artwork cover-fit (no distortion on any aspect ratio, overflow
-  cropped by the viewport) with `NodeImageMode::Stretch` on cover-sized
-  nodes (the default Auto mode re-fits the image inside the node and
-  leaves black bars), scaling 1.06 -> 1.0 with an ease-out fade-in on
-  boot (starting zoomed-in keeps the artwork covering the screen at every
-  moment), with a cheap tinted-texture glow behind it (no per-frame blur). Loading
-  particles are a few dozen preallocated UI nodes, hidden when
-  `BootConfig.low_effects` is set or the lighting quality is Low.
+  easing. Boot and Loading are background-only: each screen root contains
+  just one cover-fit artwork `ImageNode` (full `boot_logo.png` by default, or
+  `boot_logo_small.png` when `BootConfig.use_full_logo` is disabled) with
+  `NodeImageMode::Stretch` on the cover-sized node (the default Auto mode
+  re-fits the image inside the node and leaves black bars). Boot keeps the
+  1.06 -> 1.0 zoom and ease-out fade-in (starting zoomed-in keeps the artwork
+  covering the screen at every moment). There is no loading bar, status/tip/
+  error text, skip hint, glow overlay or particle layer; the tips file was
+  removed.
 - Logo variants live in `assets/studlume/` (`boot_logo.png` 1080x2400 and
   `boot_logo_small.png` 540x1200); the Gradle project packages the
-  project-level `assets/` dir. Tips live in `assets/studlume/tips.txt` and
-  are compiled in with `include_str!`, so they work identically on desktop
-  and inside the APK.
+  project-level `assets/` dir.
 - The main menu has a world picker row (every `TemplateRegistry` entry,
   current world highlighted); picking one loads that template and starts
   play, exactly like the pause-menu world row.

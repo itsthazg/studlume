@@ -70,26 +70,24 @@ pub fn spawn_hud(
     current: Res<CurrentTemplate>,
 ) {
     let title = registry.name(current.0).to_owned();
-    commands
-        .spawn((
-            Name::new("HUD"),
-            HudRoot,
-            DespawnOnExit(AppState::Playing),
-            GlobalZIndex(20),
-            Pickable::IGNORE,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-        ))
-        .with_children(|root| {
-            root.spawn(top_bar(title));
-            root.spawn(chat_box());
-            root.spawn(player_list());
-            root.spawn(bottom_center());
-        });
+    commands.spawn(hud_bundle(title));
+}
+
+fn hud_bundle(title: String) -> impl Bundle {
+    (
+        Name::new("HUD"),
+        HudRoot,
+        DespawnOnExit(AppState::Playing),
+        GlobalZIndex(20),
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        children![top_bar(title), chat_box(), player_list(), bottom_center(),],
+    )
 }
 
 fn hamburger_bar() -> impl Bundle {
@@ -228,10 +226,7 @@ fn chat_box() -> impl Bundle {
         },
         BackgroundColor(Color::srgba(0.04, 0.05, 0.09, 0.44)),
         children![
-            (
-                Pickable::IGNORE,
-                text_node("CHAT", 10.0, Color::srgba(0.86, 0.89, 0.96, 0.55)),
-            ),
+            text_node("CHAT", 10.0, Color::srgba(0.86, 0.89, 0.96, 0.55)),
             chat_line_slot(0),
             chat_line_slot(1),
             chat_line_slot(2),
@@ -455,7 +450,7 @@ fn hotbar_slot(index: usize) -> impl Bundle {
                 },
                 BackgroundColor(item.color),
             ),
-            (Pickable::IGNORE, text_node(item.name, 10.0, COLOR_TEXT_DIM),),
+            text_node(item.name, 10.0, COLOR_TEXT_DIM),
             (
                 Pickable::IGNORE,
                 Node {
@@ -686,6 +681,15 @@ mod tests {
         let tiny = hotbar_screen_rect(Vec2::new(100.0, 60.0));
         assert!(tiny.min.x >= 0.0 && tiny.min.y >= 0.0);
         assert!(tiny.max.x <= 100.0 && tiny.max.y <= 60.0);
+    }
+
+    #[test]
+    fn hud_bundles_have_no_duplicate_components() {
+        let mut world = World::new();
+        world.spawn(hud_bundle("Baseplate".into()));
+        for slot in 0..HOTBAR_SLOT_COUNT {
+            world.spawn(hotbar_slot(slot));
+        }
     }
 
     #[test]
