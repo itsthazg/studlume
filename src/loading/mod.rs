@@ -703,15 +703,25 @@ mod tests {
 
     #[test]
     fn boot_and_loading_show_only_background_artwork() {
+        // The world itself keeps a resource entity, so assert on the spawned
+        // screen: exactly one artwork child and no text widgets.
         let mut world = World::new();
-        world.spawn(boot_bundle(Handle::default()));
-        assert_eq!(world.query::<Entity>().iter(&world).count(), 2);
+        let root = world.spawn(boot_bundle(Handle::default())).id();
         assert_eq!(world.query::<&ImageNode>().iter(&world).count(), 1);
+        assert_eq!(world.query::<&Text>().iter(&world).count(), 0);
+        assert_eq!(
+            world.entity(root).get::<Children>().map(Children::len),
+            Some(1)
+        );
 
         let mut world = World::new();
-        world.spawn(loading_bundle(Handle::default()));
-        assert_eq!(world.query::<Entity>().iter(&world).count(), 2);
+        let root = world.spawn(loading_bundle(Handle::default())).id();
         assert_eq!(world.query::<&ImageNode>().iter(&world).count(), 1);
+        assert_eq!(world.query::<&Text>().iter(&world).count(), 0);
+        assert_eq!(
+            world.entity(root).get::<Children>().map(Children::len),
+            Some(1)
+        );
     }
 
     #[test]
