@@ -207,12 +207,14 @@ fn log_plugin() -> LogPlugin {
     plugin
 }
 
-/// Log the first few update-loop frames so a crash before/after the first
-/// rendered frame can be told apart from a failure during plugin setup.
+/// Log the first few update-loop frames (and a coarse frame count through
+/// the first five seconds) so a crash before/after the first rendered frame
+/// or during the boot/loading transition can be told apart from a failure
+/// during plugin setup or a stalled event loop.
 fn log_startup_frames(mut frames: Local<u32>) {
     *frames += 1;
     let frame = *frames;
-    if frame <= 3 {
+    if frame <= 3 || (frame <= 300 && frame.is_multiple_of(30)) {
         log_milestone(&format!("FRAME {frame}"));
     }
 }

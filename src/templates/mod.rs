@@ -470,9 +470,11 @@ fn load_initial_template(
     mut progress: ResMut<ObbyProgress>,
 ) {
     let id = current.0;
+    crate::log_milestone(&format!("WORLD spawn {id:?}"));
     spawn_template_world(&mut commands, &assets, &mut materials, id);
     respawn_point.0 = registry.get(id).spawn;
     *progress = initial_progress(id);
+    crate::log_milestone(&format!("WORLD spawned {id:?}"));
 }
 
 /// Replace the active world when a [`LoadTemplate`] message arrives.

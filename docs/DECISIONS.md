@@ -286,12 +286,16 @@ Important engineering decisions for `studlume`.
   lines, and the log filter raises `wgpu` from `error` to `warn` so driver
   diagnostics are included. This is needed because renderer errors are logged
   and converted to `AppExit::Error` without panicking. The native side also
-  logs `MAIN run`, the first update-loop frames (`FRAME 1..3`) and the value
-  returned by `app.run()` (`EXIT <AppExit>`), so a silent exit is traceable
-  to renderer setup, first-frame rendering or event-loop shutdown. The entry
-  screen shows up to 12000 characters starting at the most recent
-  `LAUNCHER <version>` marker so the latest failure is not cut off by older
-  attempts.
+  logs `MAIN run`, the first update-loop frames (`FRAME 1..3`, then every 30
+  frames up to 300) and the value returned by `app.run()` (`EXIT <AppExit>`),
+  so a silent exit is traceable to renderer setup, first-frame rendering,
+  a stalled loop timeline or event-loop shutdown. The boot/loading flow logs
+  `FADE OUT -> <state>`, `FADE DONE -> <state>`, `LOADING screen built`,
+  `WORLD spawn <template>` and `WORLD spawned <template>` so a death around
+  the Boot -> Loading swap can be placed on either side of the state change
+  and the initial template spawn. The entry screen shows up to 12000
+  characters starting at the most recent `LAUNCHER <version>` marker so the
+  latest failure is not cut off by older attempts.
 - Android GLES uses conservative rendering: the main camera stays on the LDR
   swapchain (no `Hdr` component, so the tonemapping/color-grading pass is
   skipped and bloom remains unavailable) and directional real-time shadow

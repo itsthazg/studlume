@@ -201,6 +201,7 @@ impl Default for FadeState {
 /// Start an eased fade to black, then switch state (see [`update_fade`]).
 fn request_transition(fade: &mut FadeState, next: AppState) {
     if fade.mode == FadeMode::Idle {
+        crate::log_milestone(&format!("FADE OUT -> {next:?}"));
         fade.progress = 0.0;
         fade.mode = FadeMode::Out { next };
     }
@@ -352,6 +353,7 @@ fn update_fade(
         FadeMode::Out { next } => {
             fade.progress = (fade.progress + step).clamp(0.0, 1.0);
             if fade.progress >= 1.0 {
+                crate::log_milestone(&format!("FADE DONE -> {next:?}"));
                 next_state.set(next);
                 fade.mode = FadeMode::In;
                 fade.progress = 0.0;
@@ -671,6 +673,7 @@ fn spawn_loading_screen(
                 ],
             ));
         });
+    crate::log_milestone("LOADING screen built");
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
