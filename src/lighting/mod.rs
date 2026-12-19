@@ -48,6 +48,11 @@ pub const BASE_AMBIENT_BRIGHTNESS: f32 = 300.0;
 pub const SKYBOX_BASE_BRIGHTNESS: f32 = 1000.0;
 /// Exponential fog density at `fog = 1.0` (per meter).
 pub const FOG_DENSITY_PER_UNIT: f32 = 0.012;
+
+/// Exponential-squared fog density for a `0..=1` fog amount.
+pub fn fog_density(amount: f32) -> f32 {
+    amount.clamp(0.0, 1.0) * FOG_DENSITY_PER_UNIT
+}
 /// Bloom intensity at `bloom = 1.0`.
 pub const BLOOM_MAX_INTENSITY: f32 = 0.8;
 /// Punchy saturation applied through color grading (1.0 = neutral).
@@ -155,9 +160,9 @@ impl QualityPreset {
     /// Edge length of each cubemap sky face, in pixels.
     pub fn sky_face_size(self) -> u32 {
         match self {
-            QualityPreset::Low => 16,
-            QualityPreset::Medium => 32,
-            QualityPreset::High => 64,
+            QualityPreset::Low => 24,
+            QualityPreset::Medium => 48,
+            QualityPreset::High => 96,
         }
     }
 
@@ -404,22 +409,37 @@ pub fn ambient_color(day: f32, twilight: f32) -> [f32; 3] {
     mix3(base, sunset, twilight.clamp(0.0, 1.0) * 0.45)
 }
 
+/// Color-grading temperature and tint for the current sky.
+///
+/// Warm at twilight, cool at night and neutral in full daylight. Returns
+/// `(temperature, tint)` in the engine's CIE chromaticity offset units.
+pub fn time_of_day_grade(params: &SkyParams) -> (f32, f32) {
+    let twilight = params.twilight.clamp(0.0, 1.0);
+    let night = params.night.clamp(0.0, 1.0);
+    (
+        0.05 * twilight - 0.03 * night,
+        0.02 * twilight - 0.01 * night,
+    )
+}
+
 /// Zenith and horizon sky colors (sRGB) for the given sky parameters.
 pub fn sky_palette(params: &SkyParams) -> ([f32; 3], [f32; 3]) {
-    let night_zenith = [0.015, 0.03, 0.085];
-    let night_horizon = [0.055, 0.085, 0.17];
-    let day_zenith = [0.16, 0.38, 0.82];
-    let day_horizon = [0.62, 0.8, 0.96];
-    let sunset_zenith = [0.28, 0.3, 0.58];
-    let sunset_horizon = [0.98, 0.55, 0.28];
+    let night_zenith = [0.006, 0.012, 0.045];
+    let night_horizon = [0.035, 0.06, 0.14];
+    let day_zenith = [0.12, 0.34, 0.8];
+    let day_horizon = [0.66, 0.83, 0.97];
+    let sunset_zenith = [0.22, 0.24, 0.52];
+    let sunset_horizon = [1.0, 0.5, 0.22];
 
     let day = params.day.clamp(0.0, 1.0);
     let twilight = params.twilight.clamp(0.0, 1.0);
 
     let mut zenith = mix3(night_zenith, day_zenith, day);
     let mut horizon = mix3(night_horizon, day_horizon, day);
-    zenith = mix3(zenith, sunset_zenith, twilight * 0.65);
-    horizon = mix3(horizon, sunset_horizon, twilight * 0.85);
+    // Twilight pulls the horizon toward sunset orange and the zenith toward
+    // indigo, leaving the classic warm-below/cool-above gradient.
+    zenith = mix3(zenith, sunset_zenith, twilight * 0.72);
+    horizon = mix3(horizon, sunset_horizon, twilight * 0.9);
     (zenith, horizon)
 }
 
@@ -441,13 +461,13 @@ fn star_brightness(dir: Vec3) -> f32 {
     if dir.y <= 0.03 {
         return 0.0;
     }
-    let scale = 26.0;
+    let scale = 34.0;
     let x = (dir.x * scale).floor() as i32;
     let y = (dir.y * scale).floor() as i32;
     let z = (dir.z * scale).floor() as i32;
     let hash = hash_cell(x, y, z);
-    if hash.is_multiple_of(83) {
-        0.45 + ((hash >> 8) & 0xff) as f32 / 255.0 * 0.55
+    if hash.is_multiple_of(71) {
+        0.35 + ((hash >> 8) & 0xff) as f32 / 255.0 * 0.65
     } else {
         0.0
     }
@@ -458,32 +478,53 @@ pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
     let dir = direction.normalize_or_zero();
     let (zenith, horizon) = sky_palette(params);
 
+    let up = dir.y.clamp(0.0, 1.0);
     let mut color = if dir.y >= 0.0 {
-        let t = dir.y.clamp(0.0, 1.0).powf(0.45);
+        let t = up.powf(0.42);
         mix3(horizon, zenith, t)
     } else {
-        let ground = [horizon[0] * 0.35, horizon[1] * 0.35, horizon[2] * 0.38];
-        let t = (-dir.y).clamp(0.0, 1.0).powf(0.5);
+        let ground = [horizon[0] * 0.24, horizon[1] * 0.25, horizon[2] * 0.28];
+        let t = (-dir.y).clamp(0.0, 1.0).powf(0.45);
         mix3(horizon, ground, t)
     };
 
-    // Sun glow and disc.
+    // Horizontal alignment with the sun's azimuth: 0 away, 1 toward.
+    let flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
+    let sun_flat = Vec3::new(params.sun_dir.x, 0.0, params.sun_dir.z).normalize_or_zero();
+    let toward_sun = (flat.dot(sun_flat) * 0.5 + 0.5).clamp(0.0, 1.0);
+    let horizon_band = (1.0 - up).powf(6.0);
+
+    // Warm haze hugging the horizon on the sun's side, strongest at twilight.
+    let haze = horizon_band * (0.2 + 0.8 * toward_sun.powi(2)) * (0.06 + 0.34 * params.twilight);
+    color = add3(
+        color,
+        mix3([0.55, 0.62, 0.78], [1.0, 0.55, 0.28], params.twilight),
+        haze,
+    );
+
+    // Faint pink twilight belt on the side opposite the sun.
+    let belt = horizon_band * (1.0 - toward_sun) * params.twilight * 0.22;
+    color = add3(color, [0.62, 0.33, 0.52], belt);
+
+    // Sun halo, glow and disc.
     let sun_amount = dir.dot(params.sun_dir).max(0.0);
     let sun_visibility = smoothstep(-0.08, 0.04, params.sun_dir.y);
     if sun_visibility > 0.0 {
-        let glow = sun_amount.powf(24.0) * 0.4 * sun_visibility * (0.35 + 0.65 * params.day);
-        let disc = smoothstep(0.999, 0.9997, sun_amount) * 1.2 * sun_visibility;
-        color = add3(color, [1.0, 0.82, 0.55], glow);
-        color = add3(color, [1.0, 0.96, 0.85], disc);
+        let halo = sun_amount.powf(5.0) * 0.1 * sun_visibility * (0.4 + 0.6 * params.twilight);
+        let glow = sun_amount.powf(28.0) * 0.45 * sun_visibility * (0.35 + 0.65 * params.day);
+        let disc = smoothstep(0.999, 0.9997, sun_amount) * 1.35 * sun_visibility;
+        color = add3(color, [1.0, 0.55, 0.28], halo);
+        color = add3(color, [1.0, 0.8, 0.52], glow);
+        color = add3(color, [1.0, 0.97, 0.88], disc);
     }
 
     // Moon glow and disc at night, opposite the sun.
     if params.night > 0.0 {
         let moon_amount = dir.dot(-params.sun_dir).max(0.0);
-        let halo = moon_amount.powf(64.0) * 0.18 * params.night;
-        let disc = smoothstep(0.999, 0.9996, moon_amount) * 0.9 * params.night;
-        color = add3(color, [0.65, 0.75, 1.0], halo);
-        color = add3(color, [0.85, 0.9, 1.0], disc);
+        let halo = moon_amount.powf(48.0) * 0.2 * params.night;
+        let disc = smoothstep(0.9992, 0.9997, moon_amount) * 0.9 * params.night;
+        color = add3(color, [0.55, 0.66, 1.0], halo);
+        color = add3(color, [0.86, 0.9, 1.0], disc);
 
         // Cube stars above the horizon.
         let star = star_brightness(dir) * params.night * smoothstep(0.02, 0.22, dir.y);
@@ -509,6 +550,16 @@ pub fn cubemap_direction(face: u32, u: f32, v: f32) -> Vec3 {
     dir.normalize_or_zero()
 }
 
+/// Ordered 4x4 Bayer dither offset in `-0.5..0.5` of one 8-bit step.
+///
+/// The sky is a smooth gradient quantized to 8 bits; without dithering the
+/// large low-resolution faces show visible banding, especially at night.
+pub fn dither_offset(x: u32, y: u32) -> f32 {
+    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let value = BAYER[(y % 4) as usize][(x % 4) as usize];
+    (value as f32 + 0.5) / 16.0 - 0.5
+}
+
 /// Write all six cubemap faces into `data` (`size * size * 6 * 4` bytes,
 /// faces stacked vertically in cubemap layer order).
 pub fn write_sky_pixels(data: &mut [u8], size: u32, params: &SkyParams) {
@@ -524,9 +575,11 @@ pub fn write_sky_pixels(data: &mut [u8], size: u32, params: &SkyParams) {
                 let u = (x as f32 + 0.5) / size as f32;
                 let color = sky_color(cubemap_direction(face, u, v), params);
                 let offset = (((face * size + y) * size + x) * 4) as usize;
-                data[offset] = (color[0] * 255.0 + 0.5) as u8;
-                data[offset + 1] = (color[1] * 255.0 + 0.5) as u8;
-                data[offset + 2] = (color[2] * 255.0 + 0.5) as u8;
+                let dither = dither_offset(x, y) / 255.0;
+                for channel in 0..3 {
+                    data[offset + channel] =
+                        ((color[channel] + dither).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                }
                 data[offset + 3] = 255;
             }
         }
@@ -815,12 +868,12 @@ fn apply_lighting(
         if skybox.image.as_ref() != Some(&sky_image.handle) {
             skybox.image = Some(sky_image.handle.clone());
         }
-        skybox.brightness = SKYBOX_BASE_BRIGHTNESS * (0.18 + 0.82 * params.day) * brightness;
+        skybox.brightness = SKYBOX_BASE_BRIGHTNESS * (0.1 + 0.9 * params.day) * brightness;
         skybox.rotation = Quat::IDENTITY;
 
         fog.color = fog_color;
-        fog.falloff = FogFalloff::Exponential {
-            density: lighting.fog.clamp(0.0, 1.0) * FOG_DENSITY_PER_UNIT,
+        fog.falloff = FogFalloff::ExponentialSquared {
+            density: fog_density(lighting.fog),
         };
 
         let bloom_wanted =
@@ -865,13 +918,18 @@ fn apply_lighting(
                 commands.entity(entity).insert(desired_tonemapping);
             }
         }
+        let (grade_temperature, grade_tint) = time_of_day_grade(&params);
         match grading {
             Some(mut active_grading) => {
                 if active_grading.global.exposure != lighting.exposure
                     || active_grading.global.post_saturation != COLOR_SATURATION
+                    || active_grading.global.temperature != grade_temperature
+                    || active_grading.global.tint != grade_tint
                 {
                     active_grading.global.exposure = lighting.exposure;
                     active_grading.global.post_saturation = COLOR_SATURATION;
+                    active_grading.global.temperature = grade_temperature;
+                    active_grading.global.tint = grade_tint;
                 }
             }
             None => {
@@ -879,6 +937,8 @@ fn apply_lighting(
                     global: ColorGradingGlobal {
                         exposure: lighting.exposure,
                         post_saturation: COLOR_SATURATION,
+                        temperature: grade_temperature,
+                        tint: grade_tint,
                         ..default()
                     },
                     ..default()
@@ -1387,6 +1447,57 @@ mod tests {
             .expect("view descriptor");
         assert_eq!(view.dimension, Some(TextureViewDimension::Cube));
         assert_eq!(image.data.as_ref().map(Vec::len), Some(16 * 16 * 6 * 4));
+    }
+
+    #[test]
+    fn fog_density_is_monotonic_and_bounded() {
+        assert_eq!(fog_density(0.0), 0.0);
+        assert!(fog_density(0.5) < fog_density(1.0));
+        assert_eq!(fog_density(2.0), fog_density(1.0));
+        assert_eq!(fog_density(-1.0), 0.0);
+        assert!(fog_density(1.0) > 0.0);
+    }
+
+    #[test]
+    fn dither_offsets_are_balanced_and_bounded() {
+        let mut sum = 0.0;
+        for y in 0..4 {
+            for x in 0..4 {
+                let offset = dither_offset(x, y);
+                assert!((-0.5..=0.5).contains(&offset));
+                sum += offset;
+            }
+        }
+        assert!(sum.abs() < 1e-5, "mean dither should be zero: {sum}");
+        assert_eq!(dither_offset(1, 2), dither_offset(5, 6));
+    }
+
+    #[test]
+    fn twilight_horizon_glows_toward_the_sun() {
+        let params = sky_params(6.0);
+        let toward = Vec3::new(params.sun_dir.x, 0.05, params.sun_dir.z).normalize_or_zero();
+        let away = Vec3::new(-toward.x, 0.05, -toward.z).normalize_or_zero();
+        let warm = sky_color(toward, &params);
+        let cool = sky_color(away, &params);
+        assert!(
+            warm[0] - warm[2] > cool[0] - cool[2],
+            "sun side should be warmer: warm={warm:?} cool={cool:?}"
+        );
+    }
+
+    #[test]
+    fn grade_warms_twilight_and_cools_night() {
+        let (noon_temperature, noon_tint) = time_of_day_grade(&sky_params(12.0));
+        assert!(noon_temperature.abs() < 1e-4);
+        assert!(noon_tint.abs() < 1e-4);
+
+        let (twilight_temperature, twilight_tint) = time_of_day_grade(&sky_params(6.0));
+        assert!(twilight_temperature > 0.0);
+        assert!(twilight_tint > 0.0);
+
+        let (night_temperature, night_tint) = time_of_day_grade(&sky_params(0.0));
+        assert!(night_temperature < 0.0);
+        assert!(night_tint < 0.0);
     }
 
     #[test]

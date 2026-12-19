@@ -172,10 +172,29 @@ pub fn ease_in_out_cubic(t: f32) -> f32 {
     }
 }
 
+/// Fit `image` inside `container` keeping aspect ratio (letterbox).
+pub fn contain_size(container: Vec2, image: Vec2) -> Vec2 {
+    let scale = (container.x / image.x).min(container.y / image.y);
+    image * scale.max(0.0)
+}
+
 /// Scale `image` to cover `container` keeping aspect ratio (may overflow).
 pub fn cover_size(container: Vec2, image: Vec2) -> Vec2 {
     let scale = (container.x / image.x).max(container.y / image.y);
     image * scale.max(0.0)
+}
+
+/// Size of the portrait boot artwork for a window.
+///
+/// Landscape screens letterbox it (the artwork's black background blends
+/// with the bars, so nothing looks cropped); portrait screens fill the
+/// display and crop the overflow.
+pub fn artwork_size(window: Vec2, image: Vec2) -> Vec2 {
+    if window.x > window.y {
+        contain_size(window, image)
+    } else {
+        cover_size(window, image)
+    }
 }
 
 pub struct LoadingPlugin;
@@ -316,7 +335,7 @@ fn boot_bundle(logo: Handle<Image>) -> impl Bundle {
                 position_type: PositionType::Absolute,
                 ..default()
             },
-            // Stretch fills the cover-sized node exactly; Auto mode
+            // Stretch fills the artwork-sized node exactly; Auto mode
             // would re-fit the image inside it and leave black bars.
             ImageNode {
                 image: logo,
@@ -362,8 +381,8 @@ fn update_boot(
     if window_size.x <= 0.0 || window_size.y <= 0.0 {
         return;
     }
-    // The boot screen shows only the full artwork, cover-fit so it fills
-    // the display without distortion (overflow is cropped by the viewport).
+    // The boot screen shows only the full artwork: cover-fit in portrait,
+    // letterboxed in landscape so the whole portrait logo stays visible.
     // The shared fade overlay handles the transition to the loading screen,
     // so the artwork stays fully opaque until that overlay covers it instead
     // of fading to black early.
@@ -371,7 +390,7 @@ fn update_boot(
     // Start slightly zoomed in so the artwork covers the whole screen at
     // every moment of the animation, then settle to the exact cover size.
     let scale = 1.06 - 0.06 * fade_in;
-    let size = cover_size(window_size, LOGO_ASPECT) * scale;
+    let size = artwork_size(window_size, LOGO_ASPECT) * scale;
     let pos = (window_size - size) / 2.0;
     if let Ok((mut node, mut image)) = artwork.single_mut() {
         node.width = Val::Px(size.x);
@@ -413,7 +432,7 @@ fn loading_bundle(logo: Handle<Image>) -> impl Bundle {
             ImageNode {
                 image: logo,
                 color: Color::WHITE,
-                // Fill the cover-sized node exactly (see boot screen).
+                // Fill the artwork-sized node exactly (see boot screen).
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
@@ -456,7 +475,7 @@ fn update_loading(
             && window_size.y > 0.0
             && let Ok(mut node) = bg.single_mut()
         {
-            let size = cover_size(window_size, LOGO_ASPECT);
+            let size = artwork_size(window_size, LOGO_ASPECT);
             let pos = (window_size - size) / 2.0;
             node.width = Val::Px(size.x);
             node.height = Val::Px(size.y);
@@ -693,12 +712,27 @@ mod tests {
     }
 
     #[test]
-    fn cover_keeps_aspect() {
+    fn artwork_fits_landscape_and_covers_portrait() {
         let image = Vec2::new(1080.0, 2400.0);
-        let window = Vec2::new(800.0, 600.0);
-        let covered = cover_size(window, image);
+
+        // Landscape: the whole portrait artwork is visible (letterboxed).
+        let landscape = Vec2::new(2400.0, 1080.0);
+        let fitted = artwork_size(landscape, image);
+        assert!((fitted.x / fitted.y - image.x / image.y).abs() < 1e-4);
+        assert!(fitted.x <= landscape.x && fitted.y <= landscape.y);
+        assert!((fitted.y - landscape.y).abs() < 1e-3);
+
+        // Portrait: fills the window, cropping overflow.
+        let portrait = Vec2::new(800.0, 600.0);
+        let covered = artwork_size(portrait, image);
         assert!((covered.x / covered.y - image.x / image.y).abs() < 1e-4);
-        assert!(covered.x >= window.x && covered.y >= window.y);
+        assert!(covered.x >= portrait.x && covered.y >= portrait.y);
+
+        // Square windows are treated as portrait (cover).
+        assert_eq!(
+            artwork_size(Vec2::splat(100.0), Vec2::splat(10.0)),
+            Vec2::splat(100.0)
+        );
     }
 
     #[test]

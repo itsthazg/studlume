@@ -35,6 +35,17 @@ pub const HOTBAR_BOTTOM_MARGIN: f32 = 14.0;
 /// Total hotbar width (4 slots, 3 gaps).
 pub const HOTBAR_WIDTH: f32 = 4.0 * HOTBAR_SLOT_SIZE + 3.0 * HOTBAR_GAP;
 
+/// Soft drop shadow under the floating HUD panels.
+fn hud_shadow() -> BoxShadow {
+    BoxShadow::new(
+        Color::srgba(0.0, 0.0, 0.0, 0.35),
+        px(0),
+        px(3),
+        px(0),
+        px(10),
+    )
+}
+
 /// Root marker of the in-game HUD.
 #[derive(Component, Debug)]
 pub struct HudRoot;
@@ -154,6 +165,7 @@ fn top_bar(title: String) -> impl Bundle {
             ..default()
         },
         BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.80)),
+        hud_shadow(),
         children![
             (
                 Name::new("Top Bar Left"),
@@ -225,6 +237,7 @@ fn chat_box() -> impl Bundle {
             ..default()
         },
         BackgroundColor(Color::srgba(0.04, 0.05, 0.09, 0.44)),
+        hud_shadow(),
         children![
             text_node("CHAT", 10.0, Color::srgba(0.86, 0.89, 0.96, 0.55)),
             chat_line_slot(0),
@@ -251,6 +264,7 @@ fn player_list() -> impl Bundle {
             ..default()
         },
         BackgroundColor(Color::srgba(0.04, 0.05, 0.09, 0.46)),
+        hud_shadow(),
         children![
             (
                 Pickable::IGNORE,
@@ -359,6 +373,7 @@ fn health_panel() -> impl Bundle {
         },
         BackgroundColor(COLOR_PANEL),
         BorderColor::all(COLOR_BORDER_SUBTLE),
+        hud_shadow(),
         children![
             text_node("Health", 12.0, COLOR_TEXT_DIM),
             (

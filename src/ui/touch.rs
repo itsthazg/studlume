@@ -101,7 +101,7 @@ pub(super) fn update_touch_overlay(
         Query<&mut Node, With<TouchOverlayRoot>>,
         Query<&mut Node, With<TouchJoystickBase>>,
         Query<&mut Node, With<TouchJoystickKnob>>,
-        Query<(&mut Node, &mut BackgroundColor), With<TouchJumpButton>>,
+        Query<(&mut Node, &mut BackgroundColor, &mut UiTransform), With<TouchJumpButton>>,
     )>,
 ) {
     let visible = controls.visible && *state.get() == AppState::Playing;
@@ -137,15 +137,17 @@ pub(super) fn update_touch_overlay(
     }
 
     let jump_radius = layout.jump_radius;
-    if let Ok((mut jump, mut background)) = nodes.p3().single_mut() {
+    if let Ok((mut jump, mut background, mut transform)) = nodes.p3().single_mut() {
         jump.left = px(layout.jump_center.x - jump_radius);
         jump.top = px(layout.jump_center.y - jump_radius);
         jump.width = px(jump_radius * 2.0);
         jump.height = px(jump_radius * 2.0);
-        *background = if controls.jump_held() {
+        let held = controls.jump_held();
+        *background = if held {
             BackgroundColor(JUMP_BUTTON_HELD_COLOR)
         } else {
             BackgroundColor(JUMP_BUTTON_COLOR)
         };
+        transform.scale = if held { Vec2::splat(0.94) } else { Vec2::ONE };
     }
 }

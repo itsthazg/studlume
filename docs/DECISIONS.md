@@ -145,6 +145,14 @@ Important engineering decisions for `studlume`.
   exactly that, producing a bundle with duplicate `Pickable` components. A
   unit test spawns the full HUD bundle and every hotbar slot to guard against
   duplicate components.
+- The pause menu is tabbed (`PLAY`, `WORLDS`, `SETTINGS`) instead of one long
+  column, so it fits a landscape phone: each tab page is a node toggled
+  between `Display::Flex` and `Display::None`, and the tab bar reuses
+  `ButtonColors` + `ButtonSelected`. Settings splits into lighting and
+  controls columns when the window is at least 640 logical px wide.
+- Buttons get tactile feedback: `style_buttons` scales the node to 0.97 while
+  pressed (the touch JUMP button scales to 0.94), on top of the color states.
+  HUD panels carry a soft `BoxShadow`.
 - Hotbar selection: `HotbarSelection` resource; keys 1-4 (top row or numpad)
   or tapping a slot selects it. Selected slot carries `ButtonSelected`.
 - Buttons use the headless `ui_widgets::Button` + `ActivateOnPress`,
@@ -315,6 +323,11 @@ Important engineering decisions for `studlume`.
   native fatal-signal handlers likewise save and call the previous handlers
   with `SA_SIGINFO`/`SA_ONSTACK` and install once, so the system tombstone
   and Java runtime still receive the signal.
+- Sky quality: the procedural cubemap is generated at 24/48/96 px per face
+  (Low/Medium/High), quantized with a 4x4 Bayer dither so the smooth gradient
+  does not band, and the palette carries a sun-side horizon haze plus a pink
+  anti-solar twilight belt. Fog uses `ExponentialSquared`, and color grading
+  warms twilight and cools night through `temperature`/`tint`.
 - Android GLES uses conservative rendering: the main camera stays on the LDR
   swapchain (no `Hdr` component, so the tonemapping/color-grading pass is
   skipped and bloom remains unavailable) and directional real-time shadow
@@ -378,7 +391,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 20`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 21`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
@@ -406,14 +419,18 @@ Important engineering decisions for `studlume`.
   the 10s timeout marks the logo step done and continues silently so startup
   never hangs. Boot plus minimum loading stays about two seconds in total,
   then the flow fades straight into gameplay with no button presses.
+- The Android activities are locked to `sensorLandscape` (both landscape
+  orientations, no activity recreation thanks to the existing
+  `configChanges`). The portrait boot artwork fills portrait windows and is
+  letterboxed in landscape, where the artwork's black background blends with
+  the bars instead of being cropped to a narrow strip.
 - Screens cross-fade through one persistent black overlay with cubic
   easing. Boot and Loading are background-only: each screen root contains
-  just one cover-fit artwork `ImageNode` (full `boot_logo.png` by default, or
+  just one artwork `ImageNode` (full `boot_logo.png` by default, or
   `boot_logo_small.png` when `BootConfig.use_full_logo` is disabled) with
-  `NodeImageMode::Stretch` on the cover-sized node (the default Auto mode
+  `NodeImageMode::Stretch` on the artwork-sized node (the default Auto mode
   re-fits the image inside the node and leaves black bars). Boot keeps the
-  1.06 -> 1.0 zoom and ease-out fade-in (starting zoomed-in keeps the artwork
-  covering the screen at every moment). There is no loading bar, status/tip/
+  1.06 -> 1.0 zoom and ease-out fade-in. There is no loading bar, status/tip/
   error text, skip hint, glow overlay or particle layer; the tips file was
   removed.
 - Logo variants live in `assets/studlume/` (`boot_logo.png` 1080x2400 and

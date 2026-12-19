@@ -14,7 +14,7 @@
 use bevy::{
     picking::{Pickable, hover::Hovered},
     prelude::*,
-    ui_widgets::{ActivateOnPress, Button},
+    ui_widgets::{Activate, ActivateOnPress, Button},
     window::PrimaryWindow,
 };
 
@@ -36,6 +36,23 @@ pub fn pause_menu_two_columns(window_width: f32) -> bool {
     window_width >= PAUSE_TWO_COLUMN_MIN_WIDTH
 }
 
+/// Page shown by the pause-menu tab bar.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PauseTab {
+    #[default]
+    Actions,
+    Worlds,
+    Settings,
+}
+
+/// Marker for a pause-menu tab button.
+#[derive(Component, Debug)]
+pub(super) struct PauseTabButton(PauseTab);
+
+/// Marker for a pause-menu page controlled by the tab bar.
+#[derive(Component, Debug)]
+pub(super) struct PauseTabContent(PauseTab);
+
 /// Dynamic value labels inside the pause-menu setting buttons.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseValueLabel {
@@ -47,10 +64,11 @@ pub enum PauseValueLabel {
     InvertY,
 }
 
-const COLOR_MENU_PANEL: Color = Color::srgba(0.09, 0.10, 0.14, 0.97);
-const COLOR_MENU_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.12);
+const COLOR_MENU_PANEL: Color = Color::srgba(0.07, 0.08, 0.12, 0.98);
+const COLOR_MENU_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
 const COLOR_SECTION_TITLE: Color = Color::srgba(0.86, 0.89, 0.96, 0.55);
 const COLOR_HINT: Color = Color::srgba(0.86, 0.89, 0.96, 0.5);
+const COLOR_ACCENT: Color = Color::srgb(0.32, 0.82, 1.0);
 
 const PRIMARY_BUTTON: ButtonColors = ButtonColors::simple(
     Color::srgb(0.17, 0.47, 0.92),
@@ -68,6 +86,17 @@ const SECONDARY_BUTTON: ButtonColors = ButtonColors::simple(
     Color::srgba(1.0, 1.0, 1.0, 0.10),
     Color::srgba(1.0, 1.0, 1.0, 0.26),
     Color::srgba(1.0, 1.0, 1.0, 0.34),
+);
+
+const TAB_BUTTON: ButtonColors = ButtonColors::selectable(
+    Color::srgba(1.0, 1.0, 1.0, 0.06),
+    Color::srgba(1.0, 1.0, 1.0, 0.14),
+    Color::srgba(1.0, 1.0, 1.0, 0.2),
+    Color::srgba(0.16, 0.42, 0.82, 0.92),
+    Color::srgba(1.0, 1.0, 1.0, 0.08),
+    Color::srgba(1.0, 1.0, 1.0, 0.22),
+    Color::srgba(1.0, 1.0, 1.0, 0.3),
+    Color::srgb(0.48, 0.72, 1.0),
 );
 
 const DANGER_BUTTON: ButtonColors = ButtonColors::simple(
@@ -125,6 +154,7 @@ pub fn spawn_pause_menu(
     camera_settings: Res<CameraSettings>,
     registry: Res<TemplateRegistry>,
     current: Res<CurrentTemplate>,
+    active_tab: Res<PauseTab>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let window_width = windows
@@ -134,6 +164,7 @@ pub fn spawn_pause_menu(
     let two_columns = pause_menu_two_columns(window_width);
     let values = PauseValues::read(&lighting, &camera_settings);
     let current_id = current.0;
+    let active = *active_tab;
 
     commands
         .spawn((
@@ -154,60 +185,201 @@ pub fn spawn_pause_menu(
             root.spawn((
                 Name::new("Pause Panel"),
                 Pickable::IGNORE,
+                BoxShadow::new(
+                    Color::srgba(0.0, 0.0, 0.0, 0.6),
+                    px(0),
+                    px(14),
+                    px(0),
+                    px(36),
+                ),
                 Node {
                     width: percent(if two_columns { 92.0 } else { 88.0 }),
-                    max_width: px(if two_columns { 640.0 } else { 380.0 }),
+                    max_width: px(if two_columns { 680.0 } else { 400.0 }),
                     max_height: percent(94.0),
-                    flex_direction: if two_columns {
-                        FlexDirection::Row
-                    } else {
-                        FlexDirection::Column
-                    },
+                    flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
                     row_gap: px(8),
-                    column_gap: px(14),
                     padding: UiRect::all(px(16)),
                     border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(16)),
+                    border_radius: BorderRadius::all(px(18)),
+                    overflow: Overflow::clip(),
                     ..default()
                 },
                 BackgroundColor(COLOR_MENU_PANEL),
                 BorderColor::all(COLOR_MENU_BORDER),
             ))
             .with_children(|panel| {
-                if two_columns {
-                    panel
-                        .spawn((
-                            Name::new("Pause Column Actions"),
-                            Pickable::IGNORE,
-                            column_node(),
-                        ))
-                        .with_children(|left| {
-                            left.spawn(menu_header());
-                            spawn_actions(left);
-                            left.spawn(controls_hint());
-                        });
-                    panel
-                        .spawn((
-                            Name::new("Pause Column Worlds and Lighting"),
-                            Pickable::IGNORE,
-                            column_node(),
-                        ))
-                        .with_children(|right| {
-                            spawn_worlds_section(right, &registry, current_id);
-                            spawn_lighting_section(right, &values);
-                            spawn_controls_section(right, &values);
-                        });
-                } else {
-                    panel.spawn(menu_header());
-                    spawn_actions(panel);
-                    spawn_worlds_section(panel, &registry, current_id);
-                    spawn_lighting_section(panel, &values);
-                    spawn_controls_section(panel, &values);
-                    panel.spawn(controls_hint());
-                }
+                panel.spawn(menu_header());
+                panel
+                    .spawn((
+                        Name::new("Pause Tabs"),
+                        Pickable::IGNORE,
+                        Node {
+                            width: percent(100),
+                            height: px(34),
+                            flex_direction: FlexDirection::Row,
+                            column_gap: px(6),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|bar| {
+                        spawn_tab_button(bar, PauseTab::Actions, "PLAY", active);
+                        spawn_tab_button(bar, PauseTab::Worlds, "WORLDS", active);
+                        spawn_tab_button(bar, PauseTab::Settings, "SETTINGS", active);
+                    });
+                panel
+                    .spawn((
+                        Name::new("Pause Content"),
+                        Pickable::IGNORE,
+                        Node {
+                            width: percent(100),
+                            flex_grow: 1.0,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|content| {
+                        content
+                            .spawn(tab_page(PauseTab::Actions, active, FlexDirection::Column))
+                            .with_children(|page| {
+                                spawn_actions(page);
+                                page.spawn(controls_hint());
+                            });
+                        content
+                            .spawn(tab_page(PauseTab::Worlds, active, FlexDirection::Column))
+                            .with_children(|page| {
+                                spawn_world_picker(page, &registry, current_id);
+                            });
+                        content
+                            .spawn(tab_page(
+                                PauseTab::Settings,
+                                active,
+                                if two_columns {
+                                    FlexDirection::Row
+                                } else {
+                                    FlexDirection::Column
+                                },
+                            ))
+                            .with_children(|page| {
+                                if two_columns {
+                                    page.spawn((Pickable::IGNORE, column_node())).with_children(
+                                        |left| {
+                                            spawn_lighting_section(left, &values);
+                                        },
+                                    );
+                                    page.spawn((Pickable::IGNORE, column_node())).with_children(
+                                        |right| {
+                                            spawn_controls_section(right, &values);
+                                        },
+                                    );
+                                } else {
+                                    spawn_lighting_section(page, &values);
+                                    spawn_controls_section(page, &values);
+                                }
+                            });
+                    });
+                panel.spawn(pause_footer());
             });
         });
+}
+
+fn spawn_tab_button(
+    bar: &mut ChildSpawnerCommands,
+    tab: PauseTab,
+    label: &'static str,
+    active: PauseTab,
+) {
+    let colors = TAB_BUTTON;
+    let mut button = bar.spawn((
+        Name::new(format!("Pause Tab - {label}")),
+        Button,
+        ActivateOnPress,
+        Hovered::default(),
+        PauseTabButton(tab),
+        colors,
+        Node {
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            height: px(34),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(9)),
+            ..default()
+        },
+        BackgroundColor(colors.normal),
+        BorderColor::all(colors.border_normal),
+        children![(text_node(label, 11.5, COLOR_TEXT))],
+    ));
+    if tab == active {
+        button.insert(ButtonSelected);
+    }
+}
+
+fn tab_page(tab: PauseTab, active: PauseTab, direction: FlexDirection) -> impl Bundle {
+    (
+        PauseTabContent(tab),
+        Pickable::IGNORE,
+        Node {
+            width: percent(100),
+            height: percent(100),
+            display: if tab == active {
+                Display::Flex
+            } else {
+                Display::None
+            },
+            flex_direction: direction,
+            column_gap: px(14),
+            row_gap: px(8),
+            ..default()
+        },
+    )
+}
+
+/// Switch the visible page and the selected tab marker.
+pub(super) fn sync_pause_tabs(
+    tab: Res<PauseTab>,
+    mut commands: Commands,
+    mut contents: Query<(&PauseTabContent, &mut Node)>,
+    buttons: Query<(Entity, &PauseTabButton, Has<ButtonSelected>)>,
+) {
+    if !tab.is_changed() {
+        return;
+    }
+    for (content, mut node) in &mut contents {
+        node.display = if content.0 == *tab {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    for (entity, button, selected) in &buttons {
+        let should_select = button.0 == *tab;
+        if should_select && !selected {
+            commands.entity(entity).insert(ButtonSelected);
+        } else if !should_select && selected {
+            commands.entity(entity).remove::<ButtonSelected>();
+        }
+    }
+}
+
+/// Handle taps on the tab bar.
+pub(super) fn on_pause_tab_activate(
+    activate: On<Activate>,
+    buttons: Query<&PauseTabButton>,
+    mut tab: ResMut<PauseTab>,
+) {
+    if let Ok(button) = buttons.get(activate.entity)
+        && *tab != button.0
+    {
+        *tab = button.0;
+    }
+}
+
+/// Open the pause menu on the first page every time.
+pub(super) fn reset_pause_tab(mut tab: ResMut<PauseTab>) {
+    if *tab != PauseTab::default() {
+        *tab = PauseTab::default();
+    }
 }
 
 fn column_node() -> Node {
@@ -216,9 +388,21 @@ fn column_node() -> Node {
         flex_grow: 1.0,
         flex_basis: px(0),
         min_width: px(0),
-        row_gap: px(8),
+        row_gap: px(6),
         ..default()
     }
+}
+
+fn pause_footer() -> impl Bundle {
+    (
+        Pickable::IGNORE,
+        Node {
+            width: percent(100),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        children![(text_node("Esc or Resume to continue", 10.0, COLOR_HINT))],
+    )
 }
 
 fn menu_header() -> impl Bundle {
@@ -231,7 +415,26 @@ fn menu_header() -> impl Bundle {
             ..default()
         },
         children![
-            text_node("StudLume", 24.0, COLOR_TEXT),
+            (
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    ..default()
+                },
+                children![
+                    (
+                        Node {
+                            width: px(9),
+                            height: px(9),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(COLOR_ACCENT),
+                    ),
+                    text_node("StudLume", 24.0, COLOR_TEXT),
+                ],
+            ),
             text_node("Game Paused", 12.0, COLOR_TEXT_DIM),
         ],
     )
@@ -247,12 +450,11 @@ fn spawn_actions(parent: &mut ChildSpawnerCommands) {
     parent.spawn(action_button("Leave", PauseAction::Leave, DANGER_BUTTON));
 }
 
-fn spawn_worlds_section(
+fn spawn_world_picker(
     parent: &mut ChildSpawnerCommands,
     registry: &TemplateRegistry,
     current: TemplateId,
 ) {
-    parent.spawn(section_header("WORLDS"));
     parent
         .spawn((
             Pickable::IGNORE,
@@ -368,7 +570,7 @@ fn action_button(label: &'static str, action: PauseAction, colors: ButtonColors)
         colors,
         Node {
             width: percent(100),
-            height: px(42),
+            height: px(40),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             border: UiRect::all(px(1)),
@@ -408,7 +610,7 @@ fn setting_button(
         colors,
         Node {
             width: percent(100),
-            height: px(38),
+            height: px(34),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::SpaceBetween,
@@ -502,6 +704,7 @@ mod tests {
             world.insert_resource(CameraSettings::default());
             world.insert_resource(TemplateRegistry::default());
             world.insert_resource(CurrentTemplate(TemplateId::Baseplate));
+            world.insert_resource(PauseTab::default());
             world.spawn((
                 Window {
                     resolution: bevy::window::WindowResolution::new(width, 800),
@@ -512,6 +715,31 @@ mod tests {
             world
                 .run_system_once(spawn_pause_menu)
                 .expect("pause menu should spawn");
+
+            // Every tab can be selected; exactly one page and one tab button
+            // stay active at a time.
+            for tab in [PauseTab::Actions, PauseTab::Worlds, PauseTab::Settings] {
+                *world.resource_mut::<PauseTab>() = tab;
+                world
+                    .run_system_once(sync_pause_tabs)
+                    .expect("tab sync should run");
+                let mut pages = world.query::<(&PauseTabContent, &Node)>();
+                assert_eq!(
+                    pages
+                        .iter(&world)
+                        .filter(|(_, node)| node.display == Display::Flex)
+                        .count(),
+                    1
+                );
+                let mut buttons = world.query::<(&PauseTabButton, Has<ButtonSelected>)>();
+                assert_eq!(
+                    buttons
+                        .iter(&world)
+                        .filter(|(_, selected)| *selected)
+                        .count(),
+                    1
+                );
+            }
         }
     }
 

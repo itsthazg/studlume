@@ -314,12 +314,21 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ChatLog>()
             .init_resource::<HotbarSelection>()
+            .init_resource::<pause::PauseTab>()
             .add_observer(on_pause_action)
             .add_observer(on_hotbar_slot_activate)
-            .add_systems(OnEnter(AppState::Paused), pause_game_time)
+            .add_observer(pause::on_pause_tab_activate)
             .add_systems(OnExit(AppState::Paused), resume_game_time)
             .add_systems(OnEnter(AppState::Playing), hud::spawn_hud)
-            .add_systems(OnEnter(AppState::Paused), pause::spawn_pause_menu)
+            .add_systems(
+                OnEnter(AppState::Paused),
+                (
+                    pause::reset_pause_tab,
+                    pause_game_time,
+                    pause::spawn_pause_menu,
+                )
+                    .chain(),
+            )
             .add_systems(Startup, touch::spawn_touch_overlay)
             .add_systems(
                 Update,
@@ -332,7 +341,7 @@ impl Plugin for UiPlugin {
                         hud::update_top_bar_title,
                     )
                         .in_set(GameSet::Ui),
-                    pause::update_pause_values
+                    (pause::update_pause_values, pause::sync_pause_tabs)
                         .in_set(GameSet::Ui)
                         .run_if(in_state(AppState::Paused)),
                 ),
@@ -467,6 +476,7 @@ fn style_buttons(
             Option<Ref<ButtonSelected>>,
             &mut BackgroundColor,
             &mut BorderColor,
+            &mut UiTransform,
         ),
         With<Button>,
     >,
@@ -476,7 +486,9 @@ fn style_buttons(
     let just_unpressed: HashSet<Entity> = removed_pressed.read().collect();
     let just_unselected: HashSet<Entity> = removed_selected.read().collect();
 
-    for (entity, colors, hovered, pressed, selected, mut background, mut border) in &mut buttons {
+    for (entity, colors, hovered, pressed, selected, mut background, mut border, mut transform) in
+        &mut buttons
+    {
         let changed = hovered.is_changed()
             || pressed.as_ref().is_some_and(Ref::is_changed)
             || selected.as_ref().is_some_and(Ref::is_changed)
@@ -507,6 +519,16 @@ fn style_buttons(
             background.0 = new_background;
         }
         *border = BorderColor::all(new_border);
+
+        // Tactile press feedback: the node shrinks slightly while held.
+        let scale = if is_pressed {
+            Vec2::splat(0.97)
+        } else {
+            Vec2::ONE
+        };
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
     }
 }
 

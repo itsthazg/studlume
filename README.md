@@ -79,8 +79,9 @@ through the boot splash and loading screen into the 3D world, with no
 button presses. Boot plus loading takes about two seconds in total, then
 the screens fade out gradually into gameplay. Both screens show only the
 full-screen `assets/studlume/boot_logo.png` artwork (the 540x1200 variant
-is only used when `BootConfig.use_full_logo` is disabled), cover-fit with
-no loading bar, text, particles or overlay. The boot splash can still be
+is only used when `BootConfig.use_full_logo` is disabled): it fills portrait
+screens and is letterboxed in landscape, with no loading bar, text,
+particles or overlay. The boot splash can still be
 skipped with a tap after the first fraction of a second. Behind the
 artwork the loading screen waits for the async logo load and a short
 minimum display time, with a timeout so a failed asset never hangs
@@ -103,7 +104,8 @@ verification.
 
 ## Android
 
-The Android app (`dev.itsthazg.studlume`, minSdk 28, targetSdk 36) loads
+The Android app (`dev.itsthazg.studlume`, minSdk 28, targetSdk 36,
+landscape-only via `sensorLandscape`) loads
 `libstudlume.so` from a `GameActivity` subclass in
 `android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`. The
 launcher activity (`LauncherActivity.java`) records each launch attempt and
