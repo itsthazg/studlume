@@ -334,21 +334,37 @@ Important engineering decisions for `studlume`.
   alive after the first upload for those updates to apply. Android also
   never selects 4x MSAA (even at High quality), because multisampling is
   unreliable on several GLES drivers.
+- Android GLES shader compatibility: Bevy 0.20.1's embedded
+  `shadow_sampling.wesl` samples the cube-array point shadow map with
+  `textureSampleCompareLevel`; naga's GLSL ES backend lowers that to
+  `textureLod(samplerCubeArrayShadow, ...)` and requires
+  `GL_EXT_texture_shadow_lod`, which Mali-G57 MC3 (GLES 3.2) lacks, so
+  `pbr_opaque_mesh_pipeline` failed shader compilation and the engine exited
+  with a validation render error (v18 device log). The app's `android_gles`
+  module loads the embedded shader asset, rewrites that single cube-array
+  call to `textureSampleCompare` (implicit LOD 0, equivalent because shadow
+  maps are single-mip) and logs `RENDER shadow_sampling patched for GLES`;
+  the asset `Modified` event makes the pipeline cache use the patched source
+  before the first PBR world frame. Desktop keeps the engine shader
+  untouched. `GilrsPlugin` is disabled on Android because GilRs has no
+  Android backend and only produced a startup error log.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
   publishes a GitHub Release with the APK attached as
-  `studlume-<versionName>-v<versionCode>.apk` so different builds cannot be
-  confused when downloading; pushing `main` also publishes
-  `v<versionName>` at that commit with the same asset when the release does
-  not already exist (existing releases are left untouched). Release signing uses the debug key
-  unless the keystore secrets are configured, and the signing inputs are read
-  from environment variables in `android/app/build.gradle`. No keystore is
-  committed to the repository.
+  `StudLume-<versionName>-arm64-v8a.apk`. Pushing `main` publishes
+  `v<versionName>` at that commit; when that release already exists (a fix
+  rebuild with the same `versionName` and a higher `versionCode`), the job
+  uploads the new APK with `--clobber` and removes any other `.apk` assets
+  from the release, so the release always carries only the current APK name.
+  Release signing uses the debug key unless the keystore secrets are
+  configured, and the signing inputs are read from environment variables in
+  `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 18`), matching the Cargo package version `0.1.0`. The earlier
-  `v0.0.1` and `v0.0.11` releases/tags were removed so `v0.1.0` is the only
-  published build.
+  `versionCode 19`), matching the Cargo package version `0.1.0`, with APK
+  asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
+  releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
+  `v0.1.0` is the only published build.
 
 ## Boot, loading and main menu
 

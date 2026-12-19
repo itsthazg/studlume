@@ -20,6 +20,9 @@ pub mod player;
 pub mod templates;
 pub mod ui;
 
+#[cfg(any(target_os = "android", test))]
+mod android_gles;
+
 use avian3d::prelude::*;
 use bevy::{log::LogPlugin, prelude::*, window::WindowResolution, winit::WinitSettings};
 use bevy_render::{
@@ -483,6 +486,12 @@ pub fn main() {
             ..default()
         })
         .set(log_plugin());
+    // GilRs has no Android backend and its plugin fails with an error log on
+    // startup; gamepads are only wired up on desktop.
+    #[cfg(target_os = "android")]
+    {
+        default_plugins = default_plugins.disable::<bevy::gilrs::GilrsPlugin>();
+    }
     if let Some(backends) = platform_backends() {
         let mut wgpu_settings = WgpuSettings {
             backends: Some(backends),
@@ -529,6 +538,8 @@ pub fn main() {
         ))
         .add_systems(Startup, log_render_diagnostics)
         .add_systems(Last, log_startup_frames);
+    #[cfg(target_os = "android")]
+    app.add_plugins(android_gles::AndroidGlesPlugin);
     log_milestone("MAIN plugins built");
     log_milestone("MAIN run");
     let exit = app.run();
