@@ -492,6 +492,30 @@ mod tests {
     }
 
     #[test]
+    fn pause_menu_has_no_duplicate_components() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        // Both layout branches (stacked portrait and two-column landscape).
+        for width in [393, 1280] {
+            let mut world = World::new();
+            world.insert_resource(Lighting::default());
+            world.insert_resource(CameraSettings::default());
+            world.insert_resource(TemplateRegistry::default());
+            world.insert_resource(CurrentTemplate(TemplateId::Baseplate));
+            world.spawn((
+                Window {
+                    resolution: bevy::window::WindowResolution::new(width, 800),
+                    ..default()
+                },
+                PrimaryWindow,
+            ));
+            world
+                .run_system_once(spawn_pause_menu)
+                .expect("pause menu should spawn");
+        }
+    }
+
+    #[test]
     fn pause_values_reflect_lighting() {
         let mut lighting = Lighting::default();
         let camera = CameraSettings::default();
