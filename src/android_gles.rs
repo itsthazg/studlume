@@ -17,6 +17,7 @@
 //! original shader.
 
 /// Asset path of Bevy's embedded shadow-sampling shader library.
+#[cfg(target_os = "android")]
 pub const SHADOW_SAMPLING_PATH: &str = "embedded://bevy_pbr/render/shadow_sampling.wesl";
 
 /// The cube-array comparison call in `sample_shadow_cubemap_hardware` that
