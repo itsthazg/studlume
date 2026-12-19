@@ -108,6 +108,12 @@ fn append_crash_log(text: &str) {
         .append(true)
         .open(dir.join("rust-crash.log"))
     {
+        // Never let diagnostics grow without bound (the Java entry screen
+        // also rotates oversized logs when the app is launched).
+        const MAX_LOG_BYTES: u64 = 512 * 1024;
+        if file.metadata().map(|m| m.len()).unwrap_or(0) > MAX_LOG_BYTES {
+            return;
+        }
         let _ = file.write_all(text.as_bytes());
     }
 }
@@ -140,7 +146,14 @@ mod android_log_capture {
         tracing_subscriber::layer::{Context, Layer},
     };
 
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::append_crash_log;
+
+    /// Upper bound on captured engine log events per process, so a warning
+    /// repeated every frame cannot flood the crash log.
+    const MAX_CAPTURED_EVENTS: u32 = 300;
+    static CAPTURED_EVENTS: AtomicU32 = AtomicU32::new(0);
 
     /// Targets whose `WARN` events are captured alongside every `ERROR`.
     const WARN_TARGETS: &[&str] = &[
@@ -186,6 +199,9 @@ mod android_log_capture {
         fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
             let meta = event.metadata();
             if !should_capture(meta.level(), meta.target()) {
+                return;
+            }
+            if CAPTURED_EVENTS.fetch_add(1, Ordering::Relaxed) >= MAX_CAPTURED_EVENTS {
                 return;
             }
             let mut message = EventMessage::default();
@@ -269,13 +285,35 @@ fn log_render_diagnostics(
 #[cfg(target_os = "android")]
 static CRASH_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
-/// Writes `FATAL SIGNAL <n>` with async-signal-safe calls only, then lets the
-/// default handler terminate the process.
+/// Signals whose handling is wrapped by the crash logger.
+#[cfg(target_os = "android")]
+const LOGGED_SIGNALS: [libc::c_int; 5] = [
+    libc::SIGSEGV,
+    libc::SIGABRT,
+    libc::SIGBUS,
+    libc::SIGILL,
+    libc::SIGFPE,
+];
+
+/// Handlers that were active before the crash logger (the system crash
+/// reporter and the Java runtime), kept so they still run after logging.
+#[cfg(target_os = "android")]
+static PREVIOUS_HANDLERS: [std::sync::atomic::AtomicUsize; 5] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 5];
+
+/// `sa_flags` of the handlers stored in [`PREVIOUS_HANDLERS`].
+#[cfg(target_os = "android")]
+static PREVIOUS_FLAGS: [std::sync::atomic::AtomicI32; 5] =
+    [const { std::sync::atomic::AtomicI32::new(0) }; 5];
+
+/// Writes `FATAL SIGNAL <n>` with async-signal-safe calls only, then runs the
+/// handler that was installed before ours and finally lets the default
+/// handler terminate the process.
 #[cfg(target_os = "android")]
 extern "C" fn log_fatal_signal(
     sig: libc::c_int,
-    _info: *mut libc::siginfo_t,
-    _context: *mut libc::c_void,
+    info: *mut libc::siginfo_t,
+    context: *mut libc::c_void,
 ) {
     use std::sync::atomic::Ordering;
 
@@ -307,6 +345,28 @@ extern "C" fn log_fatal_signal(
             libc::write(fd, buf.as_ptr().cast(), n);
         }
     }
+    // Chain to the previous handler so the system still produces its own
+    // crash report (tombstone) and the Java runtime keeps working.
+    if let Some(index) = LOGGED_SIGNALS.iter().position(|&logged| logged == sig) {
+        let previous = PREVIOUS_HANDLERS[index].load(Ordering::Relaxed);
+        let flags = PREVIOUS_FLAGS[index].load(Ordering::Relaxed);
+        let own = log_fatal_signal as *const () as usize;
+        if previous != libc::SIG_DFL && previous != libc::SIG_IGN && previous != own {
+            unsafe {
+                if flags & libc::SA_SIGINFO != 0 {
+                    let handler = std::mem::transmute::<
+                        usize,
+                        extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void),
+                    >(previous);
+                    handler(sig, info, context);
+                } else {
+                    let handler =
+                        std::mem::transmute::<usize, extern "C" fn(libc::c_int)>(previous);
+                    handler(sig);
+                }
+            }
+        }
+    }
     unsafe {
         libc::signal(sig, libc::SIG_DFL);
         libc::raise(sig);
@@ -316,7 +376,14 @@ extern "C" fn log_fatal_signal(
 /// Log fatal signals (driver crashes, aborts) that bypass Rust's panic hook.
 #[cfg(target_os = "android")]
 fn install_signal_logger() {
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // The native entry point can run more than once in a process; installing
+    // twice would make the handler chain to itself.
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    if INSTALLED.swap(true, Ordering::SeqCst) {
+        return;
+    }
 
     if let Ok(storage) = std::env::var("EXTERNAL_STORAGE") {
         let dir =
@@ -332,17 +399,15 @@ fn install_signal_logger() {
         }
     }
     unsafe {
-        for sig in [
-            libc::SIGSEGV,
-            libc::SIGABRT,
-            libc::SIGBUS,
-            libc::SIGILL,
-            libc::SIGFPE,
-        ] {
+        for (index, sig) in LOGGED_SIGNALS.into_iter().enumerate() {
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = log_fatal_signal as *const () as usize;
-            action.sa_flags = libc::SA_SIGINFO;
-            libc::sigaction(sig, &action, std::ptr::null_mut());
+            action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+            let mut previous: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(sig, &action, &mut previous) == 0 {
+                PREVIOUS_HANDLERS[index].store(previous.sa_sigaction, Ordering::Relaxed);
+                PREVIOUS_FLAGS[index].store(previous.sa_flags, Ordering::Relaxed);
+            }
         }
     }
 }

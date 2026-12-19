@@ -1,6 +1,7 @@
 package dev.itsthazg.studlume;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -12,12 +13,11 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -36,7 +36,11 @@ public class LauncherActivity extends Activity {
     private static final String KEY_ATTEMPTS = "attempts";
     private static final String KEY_LAST_ATTEMPT = "last_attempt_ms";
     private static final int MAX_ATTEMPTS = 2;
-    private static final int MAX_LOG_CHARS = 12000;
+    /** Largest slice of each log file shown on screen (the end of the file). */
+    private static final int MAX_LOG_BYTES = 24 * 1024;
+    /** Log files above this size are discarded when the app is launched. */
+    private static final long MAX_LOG_FILE_BYTES = 256 * 1024;
+    private static boolean crashHandlerInstalled;
 
     private TextView status;
     private Button retry;
@@ -45,15 +49,47 @@ public class LauncherActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         buildUi();
-        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
-            String trace = stackTrace(throwable);
-            appendLog("java-crash.log", "JAVA CRASH:\n" + trace + "\n---\n");
-            runOnUiThread(() -> showError("Lỗi Java khi mở game:\n" + trace));
-        });
+        installCrashHandler();
+        rotateIfLarge("rust-crash.log");
+        rotateIfLarge("java-crash.log");
         // The first line of every attempt names the installed build, so a log
         // from an older APK can never be mistaken for the current one.
-        appendLog("rust-crash.log", "LAUNCHER " + versionLabel() + "\n");
+        appendLog(this, "rust-crash.log", "LAUNCHER " + versionLabel() + "\n");
         forwardOrShowError();
+    }
+
+    /**
+     * Records uncaught Java exceptions in {@code java-crash.log}, then hands
+     * them to the previous handler. That handler ends the process; swallowing
+     * the error here would leave a frozen app instead of a visible crash.
+     */
+    private void installCrashHandler() {
+        if (crashHandlerInstalled) {
+            return;
+        }
+        crashHandlerInstalled = true;
+        final Context appContext = getApplicationContext();
+        final Thread.UncaughtExceptionHandler previous =
+                Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            appendLog(appContext, "java-crash.log",
+                    "JAVA CRASH:\n" + stackTrace(throwable) + "\n---\n");
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable);
+            }
+        });
+    }
+
+    /** Drops a log that grew past {@link #MAX_LOG_FILE_BYTES}. */
+    private void rotateIfLarge(String name) {
+        File dir = getExternalFilesDir(null);
+        if (dir == null) {
+            return;
+        }
+        File file = new File(dir, name);
+        if (file.exists() && file.length() > MAX_LOG_FILE_BYTES) {
+            file.delete();
+        }
     }
 
     private void buildUi() {
@@ -119,7 +155,7 @@ public class LauncherActivity extends Activity {
                             + (javaLog.isEmpty() ? "(không có)" : javaLog));
             return;
         }
-        appendLog("rust-crash.log", "LAUNCHER attempt=" + (attempts + 1) + "\n");
+        appendLog(this, "rust-crash.log", "LAUNCHER attempt=" + (attempts + 1) + "\n");
         prefs.edit()
                 .putInt(KEY_ATTEMPTS, attempts + 1)
                 .putLong(KEY_LAST_ATTEMPT, System.currentTimeMillis())
@@ -129,7 +165,7 @@ public class LauncherActivity extends Activity {
             finish();
         } catch (Throwable t) {
             String trace = stackTrace(t);
-            appendLog("java-crash.log", "JAVA FORWARD FAILED:\n" + trace + "\n---\n");
+            appendLog(this, "java-crash.log", "JAVA FORWARD FAILED:\n" + trace + "\n---\n");
             showError("Không mở được màn hình game:\n" + trace);
         }
     }
@@ -152,34 +188,33 @@ public class LauncherActivity extends Activity {
         }
     }
 
+    /** Returns the last {@link #MAX_LOG_BYTES} bytes of the file as text. */
     private String readTail(File file) {
         if (file == null || !file.exists()) {
             return "";
         }
-        StringBuilder builder = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new FileReader(file, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                builder.append(line).append('\n');
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            long length = raf.length();
+            int toRead = (int) Math.min(length, (long) MAX_LOG_BYTES);
+            byte[] bytes = new byte[toRead];
+            raf.seek(length - toRead);
+            raf.readFully(bytes);
+            String text = new String(bytes, StandardCharsets.UTF_8);
+            if (length > toRead) {
+                // The cut can land mid-line, so start at the next full line.
+                int newline = text.indexOf('\n');
+                String rest = newline >= 0 ? text.substring(newline + 1) : text;
+                return "(log dài, chỉ hiển thị phần cuối)\n" + rest;
             }
+            return text;
         } catch (IOException ignored) {
             return "";
         }
-        String all = builder.toString();
-        int latestLaunch = all.lastIndexOf("LAUNCHER " + versionLabel());
-        if (latestLaunch >= 0) {
-            // Prefer the start of the most recent launch so the native error
-            // is not cut off by older attempts.
-            all = all.substring(latestLaunch);
-        }
-        return all.length() > MAX_LOG_CHARS
-                ? all.substring(0, MAX_LOG_CHARS)
-                : all;
     }
 
-    private void appendLog(String name, String text) {
+    private static void appendLog(Context context, String name, String text) {
         try {
-            File dir = getExternalFilesDir(null);
+            File dir = context.getExternalFilesDir(null);
             if (dir == null) {
                 return;
             }
@@ -191,7 +226,7 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private String stackTrace(Throwable throwable) {
+    private static String stackTrace(Throwable throwable) {
         java.io.StringWriter writer = new java.io.StringWriter();
         throwable.printStackTrace(new PrintWriter(writer));
         return writer.toString();

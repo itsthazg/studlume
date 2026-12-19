@@ -150,7 +150,9 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Tag pushes publish that tag; pushes to main publish v<versionName> from
+    # android/app/build.gradle unless that release already exists.
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: [check, apk]
     runs-on: ubuntu-latest
     permissions:
@@ -164,15 +166,31 @@ jobs:
           path: dist
 
       - name: Rename APK for release
+        id: meta
         run: |
+          VERSION_NAME=$(sed -n 's/.*versionName "\([^"]*\)".*/\1/p' android/app/build.gradle | head -1)
           VERSION_CODE=$(sed -n 's/.*versionCode \([0-9]*\).*/\1/p' android/app/build.gradle | head -1)
-          mv dist/studlume.apk "dist/studlume-${GITHUB_REF_NAME#v}-v${VERSION_CODE}.apk"
+          test -n "$VERSION_NAME"
+          test -n "$VERSION_CODE"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v${VERSION_NAME}"
+          fi
+          mv dist/studlume.apk "dist/studlume-${TAG#v}-v${VERSION_CODE}.apk"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Create release with APK asset
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.apk \
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $TAG already exists; nothing to publish."
+            exit 0
+          fi
+          gh release create "$TAG" dist/*.apk \
             --repo "$GITHUB_REPOSITORY" \
-            --title "StudLume $GITHUB_REF_NAME" \
+            --target "$GITHUB_SHA" \
+            --title "StudLume $TAG" \
             --generate-notes

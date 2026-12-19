@@ -298,9 +298,17 @@ Important engineering decisions for `studlume`.
   `FADE OUT -> <state>`, `FADE DONE -> <state>`, `LOADING screen built`,
   `WORLD spawn <template>` and `WORLD spawned <template>` so a death around
   the Boot -> Loading swap can be placed on either side of the state change
-  and the initial template spawn. The entry screen shows up to 12000
-  characters starting at the most recent `LAUNCHER <version>` marker so the
-  latest failure is not cut off by older attempts.
+  and the initial template spawn. The entry screen reads the last 24 KB of
+  each log (starting at the next full line after the cut) so the newest
+  attempt is always visible, and drops either log at launch when it exceeds
+  256 KB. The native log writer stops at 512 KB and the captured-event layer
+  stops after 300 events per process, so a repeating warning cannot flood
+  the file. The Java uncaught-exception handler appends to `java-crash.log`
+  and chains to the previously installed handler (the system kills the
+  process instead of leaving a frozen activity) and installs once; the
+  native fatal-signal handlers likewise save and call the previous handlers
+  with `SA_SIGINFO`/`SA_ONSTACK` and install once, so the system tombstone
+  and Java runtime still receive the signal.
 - Android GLES uses conservative rendering: the main camera stays on the LDR
   swapchain (no `Hdr` component, so the tonemapping/color-grading pass is
   skipped and bloom remains unavailable) and directional real-time shadow
@@ -320,12 +328,20 @@ Important engineering decisions for `studlume`.
   vertex-stage storage buffer is requested. Desktop keeps the storage-buffer
   path. A `RENDER limits ...` / `RENDER adapter ...` startup milestone logs
   the chosen device limits on the next run.
+- The procedural sky cubemap is created with `RenderAssetUsages::default()`
+  (both world usages) rather than `RENDER_WORLD` alone: the time-of-day
+  update rewrites its pixels in the main world, and the CPU copy must stay
+  alive after the first upload for those updates to apply. Android also
+  never selects 4x MSAA (even at High quality), because multisampling is
+  unreliable on several GLES drivers.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
-  27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*` publishes
-  a GitHub Release with the APK attached as
+  27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
+  publishes a GitHub Release with the APK attached as
   `studlume-<versionName>-v<versionCode>.apk` so different builds cannot be
-  confused when downloading. Release signing uses the debug key
+  confused when downloading; pushing `main` also publishes
+  `v<versionName>` at that commit with the same asset when the release does
+  not already exist (existing releases are left untouched). Release signing uses the debug key
   unless the keystore secrets are configured, and the signing inputs are read
   from environment variables in `android/app/build.gradle`. No keystore is
   committed to the repository.

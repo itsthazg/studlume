@@ -146,6 +146,8 @@ impl QualityPreset {
     pub fn msaa(self) -> Msaa {
         match self {
             QualityPreset::Low | QualityPreset::Medium => Msaa::Off,
+            // 4x MSAA is unreliable on OpenGL ES, so Android never uses it.
+            QualityPreset::High if cfg!(target_os = "android") => Msaa::Off,
             QualityPreset::High => Msaa::Sample4,
         }
     }
@@ -546,7 +548,9 @@ pub fn build_sky_image(face_size: u32, params: &SkyParams) -> Image {
         TextureDimension::D2,
         data,
         TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
+        // The sky is rewritten while the time of day moves, so the CPU copy
+        // must stay alive after the first upload (RENDER_WORLD alone drops it).
+        RenderAssetUsages::default(),
     );
     image
         .reinterpret_stacked_2d_as_array(6)
