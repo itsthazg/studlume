@@ -406,7 +406,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 22`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 23`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
@@ -436,9 +436,8 @@ Important engineering decisions for `studlume`.
   then the flow fades straight into gameplay with no button presses.
 - The Android activities are locked to `sensorLandscape` (both landscape
   orientations, no activity recreation thanks to the existing
-  `configChanges`). The portrait boot artwork fills portrait windows and is
-  letterboxed in landscape, where the artwork's black background blends with
-  the bars instead of being cropped to a narrow strip.
+  `configChanges`). The boot artwork is cover-fit in every orientation; in
+  landscape it fills the screen and crops the artwork's black margins.
 - Screens cross-fade through one persistent black overlay with cubic
   easing. Boot and Loading are background-only: each screen root contains
   just one artwork `ImageNode` (full `boot_logo.png` by default, or

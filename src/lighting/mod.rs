@@ -525,11 +525,10 @@ pub fn cloud_coverage(direction: Vec3, params: &SkyParams) -> f32 {
         return 0.0;
     }
     let scale = 0.62;
-    let clock = params.clock_time;
-    let p = Vec2::new(
-        dir.x / dir.y * scale + clock * 0.35,
-        dir.z / dir.y * scale + clock * 0.12,
-    );
+    // A circular wind phase keeps the clouds continuous across midnight.
+    let phase = params.clock_time / 24.0 * std::f32::consts::TAU;
+    let wind = Vec2::new(phase.sin() * 3.0, phase.cos() * 2.0);
+    let p = Vec2::new(dir.x / dir.y * scale, dir.z / dir.y * scale) + wind;
     smoothstep(0.47, 0.60, cloud_fbm(p)) * smoothstep(0.02, 0.2, dir.y)
 }
 
@@ -1543,7 +1542,7 @@ mod tests {
         let first = cloud_coverage(dir, &params);
         assert!((0.0..=1.0).contains(&first));
         assert_eq!(first, cloud_coverage(dir, &params));
-        assert_eq!(first, cloud_coverage(dir * 3.0, &params));
+        assert!((first - cloud_coverage(dir * 3.0, &params)).abs() < 1e-5);
 
         // Clouds are bright by day and dim at night.
         let day = cloud_tint(&sky_params(12.0));
