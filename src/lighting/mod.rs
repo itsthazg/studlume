@@ -24,8 +24,8 @@ use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     light::{
-        CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, Skybox,
-        VolumetricFog, VolumetricLight,
+        CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, FogVolume,
+        Skybox, VolumetricFog, VolumetricLight,
     },
     material::AlphaMode,
     pbr::ScreenSpaceAmbientOcclusion,
@@ -60,6 +60,40 @@ pub const FOG_DENSITY_PER_UNIT: f32 = 0.012;
 /// Exponential-squared fog density for a `0..=1` fog amount.
 pub fn fog_density(amount: f32) -> f32 {
     amount.clamp(0.0, 1.0) * FOG_DENSITY_PER_UNIT
+}
+/// Volumetric fog density at full daylight (scaled down at night/twilight).
+pub const FOG_VOLUME_DENSITY: f32 = 0.016;
+/// Volumetric fog absorption coefficient.
+pub const FOG_VOLUME_ABSORPTION: f32 = 0.12;
+/// Volumetric fog scattering coefficient.
+pub const FOG_VOLUME_SCATTERING: f32 = 0.45;
+/// Henyey-Greenstein asymmetry: positive values brighten fog toward the sun.
+pub const FOG_VOLUME_ASYMMETRY: f32 = 0.6;
+/// Artistic gain applied to the sun's in-scattering inside the fog.
+pub const FOG_VOLUME_LIGHT_INTENSITY: f32 = 1.0;
+
+/// Half the side length of the camera-following volumetric fog cube, in
+/// meters. Kept inside the sun's shadow cascades so every raymarch sample can
+/// be lit or shadowed; fog beyond the cascades would only darken the scene.
+pub fn fog_volume_half_extent(quality: QualityPreset) -> f32 {
+    match quality {
+        QualityPreset::Low => 11.0,
+        QualityPreset::Medium => 24.0,
+        QualityPreset::High => 44.0,
+    }
+}
+
+/// Volumetric fog density factor for a day factor (`0..=1`).
+pub fn fog_volume_density(day: f32) -> f32 {
+    FOG_VOLUME_DENSITY * (0.25 + 0.75 * day.clamp(0.0, 1.0))
+}
+
+/// Volumetric fog tint for the current sky: horizon haze pulled toward white,
+/// so the sun-scattered fog picks up sunrise/sunset warmth and daylight blue.
+pub fn fog_volume_color(params: &SkyParams) -> Color {
+    let horizon = horizon_color(params);
+    let rgb = mix3(horizon, [1.0, 1.0, 1.0], 0.3);
+    Color::srgb(rgb[0], rgb[1], rgb[2])
 }
 /// Bloom intensity at `bloom = 1.0`.
 pub const BLOOM_MAX_INTENSITY: f32 = 0.8;
@@ -200,8 +234,14 @@ impl QualityPreset {
     }
 
     /// Raymarching steps for volumetric fog (higher is smoother, slower).
+    ///
+    /// The pass is full-screen and mobile GLES is bandwidth-bound, so Android
+    /// runs a tighter step budget than desktop at the same preset.
     pub fn volumetric_steps(self) -> u32 {
         match self {
+            QualityPreset::Low if cfg!(target_os = "android") => 6,
+            QualityPreset::Medium if cfg!(target_os = "android") => 10,
+            QualityPreset::High if cfg!(target_os = "android") => 16,
             QualityPreset::Low => 8,
             QualityPreset::Medium => 16,
             QualityPreset::High => 28,
@@ -762,6 +802,10 @@ pub struct Sun;
 #[derive(Component, Debug)]
 pub struct Moon;
 
+/// Marker for the player-following volumetric fog cube.
+#[derive(Component, Debug)]
+pub struct VolumetricFogVolume;
+
 /// Runtime-generated cubemap shared by all cameras' `Skybox`.
 #[derive(Resource, Debug)]
 struct SkyImage {
@@ -784,12 +828,18 @@ impl Plugin for LightingPlugin {
                     setup_sky_image,
                     setup_ambient_particles,
                     setup_sun_flare,
+                    setup_volumetric_fog_volume,
                 ),
             )
             .add_systems(Update, apply_lighting.in_set(GameSet::Lighting))
             .add_systems(
                 Update,
-                (update_ambient_particles, update_sun_flare).in_set(GameSet::Lighting),
+                (
+                    update_ambient_particles,
+                    update_sun_flare,
+                    update_volumetric_fog_volume.after(apply_lighting),
+                )
+                    .in_set(GameSet::Lighting),
             );
     }
 }
@@ -832,6 +882,53 @@ fn setup_celestial_lights(mut commands: Commands) {
         },
         Transform::from_xyz(-20.0, 50.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+fn setup_volumetric_fog_volume(mut commands: Commands, lighting: Res<Lighting>) {
+    let half = fog_volume_half_extent(lighting.quality);
+    let params = sky_params(lighting.clock_time);
+    commands.spawn((
+        Name::new("Volumetric Fog"),
+        VolumetricFogVolume,
+        FogVolume {
+            fog_color: fog_volume_color(&params),
+            density_factor: fog_volume_density(params.day),
+            absorption: FOG_VOLUME_ABSORPTION,
+            scattering: FOG_VOLUME_SCATTERING,
+            scattering_asymmetry: FOG_VOLUME_ASYMMETRY,
+            light_tint: Color::WHITE,
+            light_intensity: FOG_VOLUME_LIGHT_INTENSITY,
+            ..default()
+        },
+        Transform::from_scale(Vec3::splat(half * 2.0)),
+    ));
+}
+
+/// Keep the fog cube centered on the player and tuned to the time of day and
+/// quality preset. Runs after `apply_lighting` so it sees the advanced clock.
+fn update_volumetric_fog_volume(
+    lighting: Res<Lighting>,
+    players: Query<&Transform, (With<Player>, Without<VolumetricFogVolume>)>,
+    mut volumes: Query<(&mut Transform, &mut FogVolume), With<VolumetricFogVolume>>,
+) {
+    let Ok(player) = players.single() else {
+        return;
+    };
+    let params = sky_params(lighting.clock_time);
+    let half = fog_volume_half_extent(lighting.quality);
+    let density = fog_volume_density(params.day);
+    let color = fog_volume_color(&params);
+    for (mut transform, mut fog) in &mut volumes {
+        transform.translation = player.translation;
+        transform.rotation = Quat::IDENTITY;
+        transform.scale = Vec3::splat(half * 2.0);
+        if fog.density_factor != density {
+            fog.density_factor = density;
+        }
+        if fog.fog_color != color {
+            fog.fog_color = color;
+        }
+    }
 }
 
 fn setup_sky_image(
@@ -1485,6 +1582,40 @@ mod tests {
             assert!(preset.shadow_cascades() >= 1);
             assert!(preset.sky_face_size() >= 16);
         }
+    }
+
+    #[test]
+    fn volumetric_fog_volume_stays_within_shadow_cascades() {
+        let max_camera_offset = crate::constants::studs(crate::camera::MAX_DISTANCE_STUDS);
+        for preset in QualityPreset::ALL {
+            let corner = fog_volume_half_extent(preset) * 3.0_f32.sqrt();
+            assert!(
+                corner + max_camera_offset < preset.shadow_distance(),
+                "{preset:?}: fog corner {corner} + camera offset {max_camera_offset} \
+                 exceeds shadow distance {}",
+                preset.shadow_distance()
+            );
+            assert!(preset.volumetric_steps() >= 4);
+        }
+        assert!(QualityPreset::Low.volumetric_steps() < QualityPreset::Medium.volumetric_steps());
+        assert!(QualityPreset::Medium.volumetric_steps() < QualityPreset::High.volumetric_steps());
+    }
+
+    #[test]
+    fn volumetric_fog_density_and_tint_follow_daylight() {
+        let noon = sky_params(12.0);
+        let midnight = sky_params(0.0);
+        let day_density = fog_volume_density(noon.day);
+        let night_density = fog_volume_density(midnight.day);
+        assert!(day_density > night_density * 2.0);
+        assert!(day_density <= FOG_VOLUME_DENSITY * 1.0001);
+        assert!(night_density >= FOG_VOLUME_DENSITY * 0.249);
+
+        let noon_linear = fog_volume_color(&noon).to_linear();
+        let night_linear = fog_volume_color(&midnight).to_linear();
+        let noon_luma = noon_linear.red + noon_linear.green + noon_linear.blue;
+        let night_luma = night_linear.red + night_linear.green + night_linear.blue;
+        assert!(noon_luma > night_luma * 3.0);
     }
 
     #[test]

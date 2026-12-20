@@ -89,9 +89,29 @@ Important engineering decisions for `studlume`.
 - Fog is exponential on the camera (`density = fog * 0.012` per meter), color
   matched to the sky horizon and `ClearColor`. Bloom is a camera component and
   requires `Hdr`; it is inserted/removed as needed and unavailable on Low.
-- Quality presets: Low (512 shadow, 1 cascade, 35 m, no bloom, MSAA off, 16 px
-  sky), Medium (1024, 2, 60 m, bloom, MSAA off, 32 px), High (2048, 4, 100 m,
-  bloom, MSAA 4x, 64 px). Default is Medium.
+- Volumetric fog is a single `FogVolume` unit cube centered on the player
+  (`VolumetricFogVolume`), scaled to a side of 22/48/88 m for
+  Low/Medium/High (half extent 11/24/44 m). The cube is kept small enough that
+  its farthest corner plus the maximum camera orbit offset (48 studs =
+  13.44 m) stays inside the sun's shadow cascade range (35/60/100 m); outside
+  the cascades directional in-scattering is zero, so fog there would only
+  darken the scene.
+  - Density follows daylight: `density_factor = 0.016 * (0.25 + 0.75 * day)`
+    (0.004 at night to 0.016 at noon), with absorption 0.12, scattering 0.45,
+    Henyey-Greenstein asymmetry 0.6 and `light_intensity = 1.0`. The fog color
+    is the sky horizon palette mixed 30% toward white so the sun in-scattering
+    picks up sunrise/sunset warmth and daylight blue.
+  - `VolumetricFog` on the camera keeps `ambient_intensity = 0`: Bevy's
+    ambient fog term applies `exp(-ray_length * (absorption + scattering))`
+    without the volume's density factor, so it collapses to black on long
+    rays instead of matching the fog density. Lighting comes from the sun's
+    `VolumetricLight` in-scattering, which is also what creates the light
+    shafts.
+  - Raymarch steps are 8/16/28 for Low/Medium/High on desktop and 6/10/16 on
+    Android, where the full-screen pass is bandwidth-bound.
+- Quality presets: Low (512 shadow, 1 cascade, 35 m, no bloom, MSAA off, 32 px
+  sky), Medium (1024, 2, 60 m, bloom, MSAA off, 64 px), High (2048, 4, 100 m,
+  bloom, MSAA 4x, 96 px sky on desktop / 64 px on Android), default Medium.
 - Tone mapping is an explicit camera component driven by
   `Lighting::tone_mapping` (ACES by default; Reinhard/Linear/Off cycle from
   the pause menu) with `Lighting::exposure` applied through `ColorGrading`.
@@ -330,8 +350,9 @@ Important engineering decisions for `studlume`.
   with `SA_SIGINFO`/`SA_ONSTACK` and install once, so the system tombstone
   and Java runtime still receive the signal.
 - Sky quality: the procedural cubemap is generated at 32/64/96 px per face
-  (Low/Medium/High), quantized with a 4x4 Bayer dither so the smooth gradient
-  does not band, and the palette carries a sun-side horizon haze plus a pink
+  (Low/Medium/High) on desktop and 32/64/64 px on Android (High caps at 64 px
+  because regenerating the sky on the CPU is costlier on phones), quantized
+  with a 4x4 Bayer dither so the smooth gradient does not band, and the palette carries a sun-side horizon haze plus a pink
   anti-solar twilight belt. Drifting FBM clouds projected onto a cloud plane
   (sun-lit edges, shadowed cores, plus thin cirrus streaks) add depth (white by day, warm at twilight, dim blue at night) and the star
   field fades near the horizon. Fog uses `ExponentialSquared`, and color
@@ -346,14 +367,15 @@ Important engineering decisions for `studlume`.
   explicitly disjoint (`Without<PlayerShadow>` / `Without<Player>`) because
   both access `Transform`; a unit test initializes the system to catch a
   regression (the v25 build panicked with B0001 at the first update).
-- Android GLES starts on the LDR swapchain like before, but AndroidGlesPlugin
-  now probes the adapter for a half-float render target during render startup
-  and switches the main camera to `Hdr` when supported, which enables the
-  engine tonemapping/color-grading pass and bloom. Directional real-time
-  shadow maps are enabled on Android too (they also feed volumetric light
-  shafts), and the camera carries `VolumetricFog` with a quality-scaled step
-  count while the sun carries `VolumetricLight`. Bloom and SSAO stay
-  capability-gated; SSAO still needs storage textures the GLES device lacks.
+- Android GLES starts on the LDR swapchain, but `AndroidGlesPlugin` probes
+  the adapter for a half-float render target during render startup and
+  switches the main camera to `Hdr` when supported, which enables the engine
+  tonemapping/color-grading pass and bloom. Directional real-time shadow maps
+  are enabled on Android too (they also feed volumetric light shafts), and the
+  camera carries `VolumetricFog` with a quality-scaled step count while the
+  sun carries `VolumetricLight`; the shader patch below makes the fog pipeline
+  compile on GLES. Bloom and SSAO stay capability-gated; SSAO still needs
+  storage textures the GLES device lacks.
 - Android requests `max_storage_buffers_per_shader_stage = 0` through
   `WgpuSettings::constrained_limits` (other limits stay at their defaults,
   clamped by `or_worse_values_from`). The v15 device log showed the real
@@ -388,17 +410,53 @@ Important engineering decisions for `studlume`.
   before the first PBR world frame. Desktop keeps the engine shader
   untouched. `GilrsPlugin` is disabled on Android because GilRs has no
   Android backend and only produced a startup error log.
+- Android GLES volumetric fog shader compatibility (v28 device log): Bevy's
+  `volumetric_fog.wesl` reads the main scene depth with
+  `textureLoad(depth_texture, ...)`, which naga's GLSL backend rejects for
+  depth textures (`textureLoad from depth textures is not supported in GLSL`),
+  so creating the volumetric lighting pipeline failed with an Internal
+  RenderError on frame 3. `android_gles` loads the embedded
+  `embedded://bevy_pbr/volumetric_fog/volumetric_fog.wesl` asset and patches
+  it in memory before pipelines compile, logging
+  `RENDER volumetric_fog patched for GLES` (or `skipped` if an unexpected
+  engine source or an already patched asset is found). The patch:
+  - adds `directional_shadow_textures_comparison_sampler` and `frag_coord_to_uv`
+    to the existing mesh-view and view-transformation imports;
+  - replaces the depth `textureLoad`/`ndc_end_depth_from_buffer` setup with
+    `sample_view_depth_gles(uv, z_far)`, an 8-iteration geometric binary search
+    (`mid = sqrt(lo * hi)`, `lo = near`, `hi = ray exit depth`) using
+    `textureSampleCompareLevel(depth_texture, comparison_sampler, uv, ndc_z)`.
+    The main pass is reverse-Z with clear depth 0 and `GreaterEqual`, so a
+    mid-point closer than the stored surface returns 1 and advances `lo`;
+    returning `lo` recovers the opaque surface depth without ever overshooting
+    through it, and sky returns `z_far`. The multisampled branch returns
+    `z_far` and is unused because Android runs `Msaa::Off`. A 2-D depth
+    `textureSampleCompareLevel` lowers to `textureLod(sampler2DShadow, ...,
+    0.0)`, core GLSL ES 3.00 (naga already emulates the directional
+    2-D-array comparison sampler's LOD-0 call with `textureGrad` at a zero
+    gradient, which is why only the cube-array call needed the
+    shadow-sampling patch);
+  - computes the ray exit depth first, then clamps `end_depth_view` between the
+    ray exit and the recovered scene depth;
+  - changes the point/spot-light raymarch loop bound to `point_step_count =
+    0u` (StudLume has no point or spot lights, so this skips a second
+    full-screen raymarch and halves fog bandwidth on Mali). The directional
+    raymarch keeps `step_count`.
+  Unit tests cover the replacement, anchor uniqueness, idempotence and a
+  synthetic shader source; desktop keeps the original engine shader.
 - Android GLES shadow-map binding placeholders (v19 device log): Bevy's mesh
   view bind group declares the point shadow texture as a cube array and the
-  directional shadow texture as a 2D array, while with real-time shadows
-  disabled the engine's fallback textures have 6 (`Cube`) and 1 (`D2`) layers.
-  wgpu-hal's GLES backend chooses the GL texture target from the layer count
-  and logged a nonfatal heuristic error for both bindings every frame. On
-  Android `AndroidGlesPlugin` creates minimal 1x1 depth placeholder textures
-  whose targets match the layout (12 layers -> `CubeArray`, 2 layers ->
-  `D2Array`) in `RenderStartup`, then replaces each view's
-  `ViewShadowBindings` after `prepare_lights` every frame. Shadows remain
-  disabled on Android; desktop keeps the engine's real shadow textures.
+  directional shadow texture as a 2D array, while the engine's fallback
+  textures have 6 (`Cube`) and 1 (`D2`) layers. wgpu-hal's GLES backend
+  chooses the GL texture target from the layer count and logged a nonfatal
+  heuristic error for both bindings every frame. On Android
+  `AndroidGlesPlugin` creates minimal 1x1 depth placeholder textures whose
+  targets match the layout (12 layers -> `CubeArray`, 2 layers -> `D2Array`)
+  in `RenderStartup`, then after `prepare_lights` every frame replaces each
+  view's `ViewShadowBindings` for a light type only when that type has no
+  shadow-casting lights (point lights are never used; the sun stops casting
+  at night). When the sun casts shadows (daytime) the real shadow maps stay
+  bound; desktop keeps the engine's real shadow textures.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -412,7 +470,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 28`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 29`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

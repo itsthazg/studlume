@@ -19,7 +19,8 @@ bundled or downloaded; the only bundled assets are the boot artwork.
   5–48 stud range with smooth follow and snap-on-teleport.
 - **Lighting**: warm directional sun with cascaded shadows + cool night
   moon light, procedural dynamic skybox with sun/moon/stars, drifting cumulus and
-  cirrus clouds, exponential-squared distance fog, volumetric light shafts, HDR bloom, ACES tone mapping
+  cirrus clouds, exponential-squared distance fog, player-following volumetric
+  fog with shadowed light shafts, HDR bloom, ACES tone mapping
   with exposure, vignette, FXAA/SSAO by quality preset, a blob shadow under
   the player, drifting ambient particles, day/night cycle and
   Low/Medium/High presets.

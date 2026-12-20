@@ -15,6 +15,17 @@
 //! pipeline is compiled; the resulting asset `Modified` event makes the
 //! render pipeline cache use the updated source. Desktop keeps the engine's
 //! original shader.
+//!
+//! Bevy's volumetric fog shader (`volumetric_fog.wesl`) additionally reads the
+//! scene depth with `textureLoad(depth_texture, ...)`, which naga's GLSL
+//! backend rejects for depth textures (`textureLoad from depth textures is
+//! not supported in GLSL`), so the volumetric lighting pipeline fails to
+//! compile. The fog shader is patched to recover the scene depth with a
+//! geometric binary search through the main depth buffer's comparison sampler
+//! (`textureSampleCompareLevel` on a 2-D depth texture lowers to
+//! `textureLod(sampler2DShadow, ..., 0.0)`, core GLSL ES 3.00). The same
+//! patch skips the point/spot-light raymarch because StudLume only uses
+//! directional lighting and the extra full-screen loop is costly on phones.
 
 /// Asset path of Bevy's embedded shadow-sampling shader library.
 #[cfg(target_os = "android")]
@@ -57,6 +68,184 @@ pub fn patch_shadow_sampling_source(source: &str) -> Option<String> {
     Some(source.replacen(CUBE_ARRAY_COMPARE_LEVEL, CUBE_ARRAY_COMPARE, 1))
 }
 
+/// Asset path of Bevy's embedded volumetric fog shader.
+#[cfg(target_os = "android")]
+pub const VOLUMETRIC_FOG_PATH: &str = "embedded://bevy_pbr/volumetric_fog/volumetric_fog.wesl";
+
+/// Marker proving the volumetric fog shader already carries the GLES patch.
+const VOLUMETRIC_FOG_PATCH_MARKER: &str = "fn sample_view_depth_gles";
+
+const VOLUMETRIC_FOG_VIEW_BINDINGS_IMPORT: &str = "\
+import package::render::mesh_view_bindings::{
+    globals, lights, view, clustered_lights,
+    atmosphere, atmosphere_transmittance_texture, atmosphere_transmittance_sampler
+};";
+
+const VOLUMETRIC_FOG_VIEW_BINDINGS_IMPORT_PATCHED: &str = "\
+import package::render::mesh_view_bindings::{
+    globals, lights, view, clustered_lights,
+    atmosphere, atmosphere_transmittance_texture, atmosphere_transmittance_sampler,
+    directional_shadow_textures_comparison_sampler
+};";
+
+const VOLUMETRIC_FOG_TRANSFORM_IMPORT: &str = "\
+import package::render::view_transformations::{
+    direction_view_to_world,
+    frag_coord_to_ndc,
+    position_ndc_to_view,
+    position_view_to_world
+};";
+
+const VOLUMETRIC_FOG_TRANSFORM_IMPORT_PATCHED: &str = "\
+import package::render::view_transformations::{
+    direction_view_to_world,
+    frag_coord_to_ndc,
+    frag_coord_to_uv,
+    position_ndc_to_view,
+    position_view_to_world
+};";
+
+/// Depth `textureLoad` at the top of `fragment` that naga's GLSL backend rejects.
+const VOLUMETRIC_FOG_DEPTH_LOAD: &str = "\
+    let frag_coord = position;
+    let ndc_end_depth_from_buffer = textureLoad(depth_texture, vec2<i32>(frag_coord.xy), 0);
+    let view_end_depth_from_buffer = -position_ndc_to_view(
+        frag_coord_to_ndc(vec4(position.xy, ndc_end_depth_from_buffer, 1.0))).z;";
+
+const VOLUMETRIC_FOG_DEPTH_LOAD_PATCHED: &str = "let frag_coord = position;";
+
+const VOLUMETRIC_FOG_RAY_SETUP: &str = "\
+    // We assume world and view have the same scale here.
+    let start_depth_view = -start_pos_view.z;
+    let end_depth_view = min(-(Ro_view + Rd_view * t_exit).z, view_end_depth_from_buffer);";
+
+const VOLUMETRIC_FOG_RAY_SETUP_PATCHED: &str = "\
+    // We assume world and view have the same scale here.
+    let start_depth_view = -start_pos_view.z;
+    let ray_exit_depth_view = -(Ro_view + Rd_view * t_exit).z;
+    let view_end_depth_from_buffer = sample_view_depth_gles(
+        frag_coord_to_uv(frag_coord.xy),
+        max(ray_exit_depth_view, start_depth_view),
+    );
+    let end_depth_view = min(ray_exit_depth_view, view_end_depth_from_buffer);";
+
+const VOLUMETRIC_FOG_PHASE_DOC: &str =
+    "/// The common Henyey-Greenstein asymmetric phase function [1] [2].";
+
+/// Point/spot-light raymarch loop; the directional loop above keeps its steps.
+const VOLUMETRIC_FOG_POINT_LOOP: &str = "\
+    // Point lights and Spot lights
+    let is_orthographic = view.clip_from_view[3].w == 1.0;
+
+    // Reset `background_alpha` for a new raymarch.
+    background_alpha = 1.0;
+
+    // Start raymarching.
+    for (var step = 0u; step < step_count; step += 1u) {";
+
+const VOLUMETRIC_FOG_POINT_LOOP_PATCHED: &str = "\
+    // Point lights and Spot lights
+    let is_orthographic = view.clip_from_view[3].w == 1.0;
+    // StudLume has no point or spot lights; skip this second raymarch on GLES.
+    let point_step_count = 0u;
+
+    // Reset `background_alpha` for a new raymarch.
+    background_alpha = 1.0;
+
+    // Start raymarching.
+    for (var step = 0u; step < point_step_count; step += 1u) {";
+
+const VOLUMETRIC_FOG_DEPTH_HELPER: &str = "\
+/// Android GLES cannot `textureLoad` a depth texture in naga's GLSL backend,
+/// so recover the opaque scene depth with a geometric binary search through
+/// the reversed-Z depth buffer's comparison sampler. The returned view-space
+/// distance never overshoots the surface, so fog is never traced through walls.
+fn sample_view_depth_gles(uv: vec2<f32>, z_far: f32) -> f32 {
+    @if(MULTISAMPLED) {
+        return z_far;
+    } @else {
+        let z_near = max(-position_ndc_to_view(vec3<f32>(0.0, 0.0, 1.0)).z, 1e-4);
+        var lo = z_near;
+        var hi = max(z_far, z_near * 1.0001);
+        for (var i = 0u; i < 8u; i += 1u) {
+            let mid = sqrt(lo * hi);
+            let clip = view.clip_from_view * vec4<f32>(0.0, 0.0, -mid, 1.0);
+            let ndc_z = clamp(clip.z / clip.w, 0.0, 1.0);
+            let visible = textureSampleCompareLevel(
+                depth_texture,
+                directional_shadow_textures_comparison_sampler,
+                uv,
+                ndc_z,
+            );
+            if (visible > 0.5) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+}
+
+";
+
+/// Rewrite `volumetric_fog.wesl` so it has no depth `textureLoad`, recovers
+/// scene depth through the comparison sampler instead, and skips the unused
+/// point/spot-light raymarch loop.
+///
+/// Returns `None` when the source is already patched or no longer contains
+/// every expected anchor exactly once, leaving an unexpected engine shader
+/// untouched instead of corrupting it.
+pub fn patch_volumetric_fog_source(source: &str) -> Option<String> {
+    if source.contains(VOLUMETRIC_FOG_PATCH_MARKER) {
+        return None;
+    }
+    let anchors = [
+        VOLUMETRIC_FOG_VIEW_BINDINGS_IMPORT,
+        VOLUMETRIC_FOG_TRANSFORM_IMPORT,
+        VOLUMETRIC_FOG_DEPTH_LOAD,
+        VOLUMETRIC_FOG_RAY_SETUP,
+        VOLUMETRIC_FOG_POINT_LOOP,
+        VOLUMETRIC_FOG_PHASE_DOC,
+    ];
+    if anchors
+        .iter()
+        .any(|anchor| source.matches(anchor).count() != 1)
+    {
+        return None;
+    }
+    let helper = format!("{VOLUMETRIC_FOG_DEPTH_HELPER}{VOLUMETRIC_FOG_PHASE_DOC}");
+    Some(
+        source
+            .replacen(
+                VOLUMETRIC_FOG_VIEW_BINDINGS_IMPORT,
+                VOLUMETRIC_FOG_VIEW_BINDINGS_IMPORT_PATCHED,
+                1,
+            )
+            .replacen(
+                VOLUMETRIC_FOG_TRANSFORM_IMPORT,
+                VOLUMETRIC_FOG_TRANSFORM_IMPORT_PATCHED,
+                1,
+            )
+            .replacen(
+                VOLUMETRIC_FOG_DEPTH_LOAD,
+                VOLUMETRIC_FOG_DEPTH_LOAD_PATCHED,
+                1,
+            )
+            .replacen(
+                VOLUMETRIC_FOG_RAY_SETUP,
+                VOLUMETRIC_FOG_RAY_SETUP_PATCHED,
+                1,
+            )
+            .replacen(
+                VOLUMETRIC_FOG_POINT_LOOP,
+                VOLUMETRIC_FOG_POINT_LOOP_PATCHED,
+                1,
+            )
+            .replacen(VOLUMETRIC_FOG_PHASE_DOC, &helper, 1),
+    )
+}
+
 #[cfg(target_os = "android")]
 mod plugin {
     use std::sync::atomic::{AtomicU8, Ordering};
@@ -82,7 +271,10 @@ mod plugin {
 
     use crate::camera::MainCamera;
 
-    use super::{SHADOW_SAMPLING_PATH, patch_shadow_sampling_source};
+    use super::{
+        SHADOW_SAMPLING_PATH, VOLUMETRIC_FOG_PATH, patch_shadow_sampling_source,
+        patch_volumetric_fog_source,
+    };
 
     /// `0` until the renderer reports back, then `1` (unsupported) or `2`
     /// (supported). HDR unlocks the tonemapping/color-grading pass and bloom.
@@ -90,6 +282,9 @@ mod plugin {
 
     #[derive(Resource)]
     struct ShadowSamplingShader(Handle<Shader>);
+
+    #[derive(Resource)]
+    struct VolumetricFogShader(Handle<Shader>);
 
     /// Placeholder shadow maps whose GLES texture targets match Bevy's
     /// cube-array and 2D-array bind-group layout entries. When no light casts
@@ -110,14 +305,18 @@ mod plugin {
 
     impl Plugin for AndroidGlesPlugin {
         fn build(&self, app: &mut App) {
-            let handle = app
-                .world()
-                .resource::<AssetServer>()
-                .load::<Shader>(SHADOW_SAMPLING_PATH);
-            app.insert_resource(ShadowSamplingShader(handle))
+            let asset_server = app.world().resource::<AssetServer>();
+            let shadow_sampling = asset_server.load::<Shader>(SHADOW_SAMPLING_PATH);
+            let volumetric_fog = asset_server.load::<Shader>(VOLUMETRIC_FOG_PATH);
+            app.insert_resource(ShadowSamplingShader(shadow_sampling))
+                .insert_resource(VolumetricFogShader(volumetric_fog))
                 .add_systems(
                     Update,
-                    (patch_shadow_sampling_shader, apply_hdr_when_supported),
+                    (
+                        patch_shadow_sampling_shader,
+                        patch_volumetric_fog_shader,
+                        apply_hdr_when_supported,
+                    ),
                 );
 
             if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
@@ -286,6 +485,37 @@ mod plugin {
             crate::log_milestone("RENDER shadow_sampling patch skipped");
         }
     }
+
+    fn patch_volumetric_fog_shader(
+        handle: Res<VolumetricFogShader>,
+        mut shaders: ResMut<Assets<Shader>>,
+        mut done: Local<bool>,
+    ) {
+        if *done {
+            return;
+        }
+        let patch = {
+            let Some(shader) = shaders.get(&handle.0) else {
+                return;
+            };
+            match &shader.source {
+                Source::Wesl(source) => patch_volumetric_fog_source(source),
+                Source::Wgsl(_) | Source::SpirV(_) => None,
+            }
+        };
+        if let Some(source) = patch {
+            if let Some(mut shader) = shaders.get_mut(&handle.0) {
+                shader.source = Source::Wesl(source.into());
+                crate::log_milestone("RENDER volumetric_fog patched for GLES");
+            }
+            *done = true;
+        } else if shaders.get(&handle.0).is_some() {
+            // Loaded but already patched or an unexpected engine source:
+            // leave it untouched and stop polling.
+            *done = true;
+            crate::log_milestone("RENDER volumetric_fog patch skipped");
+        }
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -323,5 +553,70 @@ mod tests {
         assert!(patch_shadow_sampling_source(&patched).is_none());
         assert!(patch_shadow_sampling_source("fn other() {}").is_none());
         assert!(patch_shadow_sampling_source("textureSampleCompareLevel(").is_none());
+    }
+
+    fn synthetic_volumetric_fog_source() -> String {
+        format!(
+            "{VOLUMETRIC_FOG_VIEW_BINDINGS_IMPORT}\n\
+             {VOLUMETRIC_FOG_TRANSFORM_IMPORT}\n\
+             @group(1) @binding(1) var depth_texture: texture_depth_2d;\n\
+             {VOLUMETRIC_FOG_PHASE_DOC}\n\
+             fn henyey_greenstein(neg_LdotV: f32) -> f32 {{ return neg_LdotV; }}\n\
+             @fragment\n\
+             fn fragment(position: vec4<f32>) -> @location(0) vec4<f32> {{\n\
+             {VOLUMETRIC_FOG_DEPTH_LOAD}\n\
+             let start_pos_view = Ro_view + Rd_view * t_enter;\n\
+             {VOLUMETRIC_FOG_RAY_SETUP}\n\
+             if (ray_length_view == 0.0) {{ return vec4<f32>(0.0); }}\n\
+             {VOLUMETRIC_FOG_POINT_LOOP}\n\
+             }}\n\
+             return vec4<f32>(0.0);\n\
+             }}\n"
+        )
+    }
+
+    #[test]
+    fn volumetric_fog_patch_replaces_depth_load_and_skips_point_loop() {
+        let original = synthetic_volumetric_fog_source();
+        let patched = patch_volumetric_fog_source(&original).expect("shader should be patched");
+
+        // Scene depth now comes from the comparison sampler, not textureLoad.
+        assert!(patched.contains(VOLUMETRIC_FOG_DEPTH_HELPER));
+        assert!(patched.contains("textureSampleCompareLevel("));
+        assert!(patched.contains("directional_shadow_textures_comparison_sampler"));
+        assert!(patched.contains("frag_coord_to_uv,"));
+        assert!(patched.contains("let point_step_count = 0u;"));
+        assert!(patched.contains("step < point_step_count"));
+        assert!(!patched.contains("textureLoad(depth_texture"));
+        assert!(!patched.contains("let ndc_end_depth_from_buffer"));
+        // The directional raymarch keeps its step count.
+        assert_eq!(patched.matches("step < step_count").count(), 1);
+        // The helper is defined once, before its first use.
+        let helper_at = patched
+            .find("fn sample_view_depth_gles")
+            .expect("helper definition");
+        let call_at = patched
+            .find("let view_end_depth_from_buffer = sample_view_depth_gles(")
+            .expect("helper call");
+        assert!(helper_at < call_at);
+        assert_eq!(patched.matches("fn sample_view_depth_gles").count(), 1);
+    }
+
+    #[test]
+    fn volumetric_fog_patch_is_idempotent_and_requires_exact_blocks() {
+        let original = synthetic_volumetric_fog_source();
+        let patched = patch_volumetric_fog_source(&original).expect("shader should be patched");
+        assert!(patch_volumetric_fog_source(&patched).is_none());
+        assert!(patch_volumetric_fog_source("fn other() {}").is_none());
+        // Missing any single anchor must leave the shader alone.
+        let without_depth_load = original.replacen(VOLUMETRIC_FOG_DEPTH_LOAD, "", 1);
+        assert!(patch_volumetric_fog_source(&without_depth_load).is_none());
+        let without_ray_setup = original.replacen(VOLUMETRIC_FOG_RAY_SETUP, "", 1);
+        assert!(patch_volumetric_fog_source(&without_ray_setup).is_none());
+        let without_point_loop = original.replacen(VOLUMETRIC_FOG_POINT_LOOP, "", 1);
+        assert!(patch_volumetric_fog_source(&without_point_loop).is_none());
+        // Duplicate anchors are ambiguous and must also be rejected.
+        let duplicated = format!("{original}\n{VOLUMETRIC_FOG_PHASE_DOC}");
+        assert!(patch_volumetric_fog_source(&duplicated).is_none());
     }
 }
