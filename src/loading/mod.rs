@@ -89,10 +89,11 @@ impl FromWorld for BootLogoHandle {
         // icon_boot artwork; the small variant is only a weak-device fallback.
         let (path, landscape_rect) = if world.resource::<BootConfig>().use_full_logo {
             // Measured content bounds of boot_logo.png (1080x2400).
-            (LOGO_FULL_PATH, Rect::new(0.0, 530.0, 1080.0, 1310.0))
+            // `Rect` stores min/max corners.
+            (LOGO_FULL_PATH, Rect::new(0.0, 530.0, 1080.0, 1840.0))
         } else {
             // Same region in boot_logo_small.png (540x1200).
-            (LOGO_SMALL_PATH, Rect::new(0.0, 200.0, 540.0, 822.0))
+            (LOGO_SMALL_PATH, Rect::new(0.0, 200.0, 540.0, 1022.0))
         };
         let asset_server = world.resource::<AssetServer>();
         Self {
@@ -731,7 +732,7 @@ mod tests {
     #[test]
     fn artwork_layout_fills_portrait_and_keeps_landscape_wordmark() {
         let full = Vec2::new(1080.0, 2400.0);
-        let crop = Rect::new(0.0, 530.0, 1080.0, 1310.0);
+        let crop = Rect::new(0.0, 530.0, 1080.0, 1840.0);
 
         // Landscape: fitted to the logo region, never wider than the window.
         let landscape = Vec2::new(2400.0, 1080.0);
