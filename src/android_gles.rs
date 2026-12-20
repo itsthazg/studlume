@@ -568,6 +568,8 @@ mod tests {
              let start_pos_view = Ro_view + Rd_view * t_enter;\n\
              {VOLUMETRIC_FOG_RAY_SETUP}\n\
              if (ray_length_view == 0.0) {{ return vec4<f32>(0.0); }}\n\
+             for (var step = 0u; step < step_count; step += 1u) {{\n\
+             }}\n\
              {VOLUMETRIC_FOG_POINT_LOOP}\n\
              }}\n\
              return vec4<f32>(0.0);\n\
