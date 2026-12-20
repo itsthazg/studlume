@@ -170,6 +170,9 @@ impl QualityPreset {
         match self {
             QualityPreset::Low => 32,
             QualityPreset::Medium => 64,
+            // Regenerating the sky on the CPU is costlier on phones; the
+            // 64 px face is already smooth at phone resolutions.
+            QualityPreset::High if cfg!(target_os = "android") => 64,
             QualityPreset::High => 96,
         }
     }
@@ -528,36 +531,62 @@ fn cloud_fbm(p: Vec2) -> f32 {
     total
 }
 
-/// Soft cloud coverage (`0..=1`) for a direction, drifting with the clock.
+/// Cloud-plane coordinates for a direction, drifting with the clock.
 ///
-/// The direction is projected onto a horizontal cloud plane; coverage fades
-/// out toward the horizon where the projection stretches.
+/// The direction is projected onto a horizontal plane; coordinates grow
+/// toward the horizon where the projection stretches.
+fn cloud_plane(dir: Vec3, scale: f32, params: &SkyParams) -> Vec2 {
+    // A circular wind phase keeps the clouds continuous across midnight.
+    let phase = params.clock_time / 24.0 * std::f32::consts::TAU;
+    let wind = Vec2::new(phase.sin() * 3.0, phase.cos() * 2.0);
+    Vec2::new(dir.x / dir.y * scale, dir.z / dir.y * scale) + wind
+}
+
+/// Soft cumulus coverage (`0..=1`) for a direction, drifting with the clock.
 pub fn cloud_coverage(direction: Vec3, params: &SkyParams) -> f32 {
     let dir = direction.normalize_or_zero();
     if dir.y <= 0.03 {
         return 0.0;
     }
-    let scale = 0.62;
-    // A circular wind phase keeps the clouds continuous across midnight.
-    let phase = params.clock_time / 24.0 * std::f32::consts::TAU;
-    let wind = Vec2::new(phase.sin() * 3.0, phase.cos() * 2.0);
-    let p = Vec2::new(dir.x / dir.y * scale, dir.z / dir.y * scale) + wind;
-    smoothstep(0.47, 0.60, cloud_fbm(p)) * smoothstep(0.02, 0.2, dir.y)
+    let p = cloud_plane(dir, 0.62, params);
+    smoothstep(0.52, 0.66, cloud_fbm(p)) * smoothstep(0.02, 0.2, dir.y)
 }
 
-/// Cloud color for the current time of day (white by day, warm at twilight,
-/// dim blue at night).
-pub fn cloud_tint(params: &SkyParams) -> [f32; 3] {
-    let base = mix3(
-        [0.12, 0.15, 0.26],
-        [0.96, 0.98, 1.0],
-        params.day.clamp(0.0, 1.0),
-    );
-    mix3(
-        base,
-        [1.0, 0.66, 0.42],
-        params.twilight.clamp(0.0, 1.0) * 0.8,
-    )
+/// High, thin cirrus streaks (`0..=1`), stretched along the wind.
+pub fn cirrus_coverage(direction: Vec3, params: &SkyParams) -> f32 {
+    let dir = direction.normalize_or_zero();
+    if dir.y <= 0.05 {
+        return 0.0;
+    }
+    let p = cloud_plane(dir, 1.1, params) * Vec2::new(1.0, 2.6);
+    let n = cloud_fbm(p * 0.55);
+    smoothstep(0.55, 0.72, n) * smoothstep(0.05, 0.28, dir.y) * 0.22
+}
+
+/// How strongly a cloud point is lit by the sun (`0..=1`).
+///
+/// Samples the density slightly toward the sun: a point whose sunward
+/// neighbor is thinner sits on a lit edge, while a deep core is shadowed.
+pub fn cloud_light(direction: Vec3, params: &SkyParams) -> f32 {
+    let dir = direction.normalize_or_zero();
+    if dir.y <= 0.03 {
+        return 0.0;
+    }
+    let p = cloud_plane(dir, 0.62, params);
+    let sun_offset = Vec2::new(params.sun_dir.x, params.sun_dir.z) * 0.12;
+    let here = cloud_fbm(p);
+    let toward_sun = cloud_fbm(p + sun_offset);
+    smoothstep(-0.02, 0.06, here - toward_sun)
+}
+
+/// Cloud color for the current time of day and lighting (`lit` `0..=1`).
+pub fn cloud_tint(params: &SkyParams, lit: f32) -> [f32; 3] {
+    let lit = lit.clamp(0.0, 1.0);
+    let day = mix3([0.62, 0.70, 0.85], [1.0, 0.99, 0.96], lit);
+    let twilight = mix3([0.36, 0.30, 0.52], [1.0, 0.66, 0.40], lit);
+    let night = mix3([0.06, 0.08, 0.15], [0.25, 0.31, 0.50], lit);
+    let base = mix3(night, day, params.day.clamp(0.0, 1.0));
+    mix3(base, twilight, params.twilight.clamp(0.0, 1.0) * 0.85)
 }
 
 /// Procedural sky color (sRGB `0..=1`) for a world direction.
@@ -621,7 +650,16 @@ pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
     // Drifting clouds over everything (they also hide the sun/stars).
     let clouds = cloud_coverage(dir, params);
     if clouds > 0.0 {
-        color = mix3(color, cloud_tint(params), clouds * 0.9);
+        let lit = cloud_light(dir, params);
+        let shade = 1.0 - clouds * 0.12;
+        let tint = cloud_tint(params, lit);
+        let tint = [tint[0] * shade, tint[1] * shade, tint[2] * shade];
+        color = mix3(color, tint, clouds * 0.95);
+    }
+    let cirrus = cirrus_coverage(dir, params);
+    if cirrus > 0.0 {
+        let tint = cloud_tint(params, 0.8);
+        color = mix3(color, tint, cirrus * (0.4 + 0.6 * params.day));
     }
 
     clamp3(color)
@@ -1576,10 +1614,17 @@ mod tests {
         assert_eq!(first, cloud_coverage(dir, &params));
         assert!((first - cloud_coverage(dir * 3.0, &params)).abs() < 1e-5);
 
-        // Clouds are bright by day and dim at night.
-        let day = cloud_tint(&sky_params(12.0));
-        let night = cloud_tint(&sky_params(0.0));
+        // Clouds are bright by day and dim at night, and lit edges are
+        // brighter than shadowed cores.
+        let day = cloud_tint(&sky_params(12.0), 1.0);
+        let night = cloud_tint(&sky_params(0.0), 1.0);
         assert!(day[0] > night[0] && day[2] >= night[2]);
+        assert!(day[0] > cloud_tint(&sky_params(12.0), 0.0)[0]);
+
+        // Cirrus and cumulus stay above the horizon.
+        assert_eq!(cirrus_coverage(Vec3::NEG_Y, &params), 0.0);
+        assert!((0.0..=1.0).contains(&cirrus_coverage(dir, &params)));
+        assert!((0.0..=1.0).contains(&cloud_light(dir, &params)));
     }
 
     #[test]

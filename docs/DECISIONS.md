@@ -333,7 +333,7 @@ Important engineering decisions for `studlume`.
   (Low/Medium/High), quantized with a 4x4 Bayer dither so the smooth gradient
   does not band, and the palette carries a sun-side horizon haze plus a pink
   anti-solar twilight belt. Drifting FBM clouds projected onto a cloud plane
-  add depth (white by day, warm at twilight, dim blue at night) and the star
+  (sun-lit edges, shadowed cores, plus thin cirrus streaks) add depth (white by day, warm at twilight, dim blue at night) and the star
   field fades near the horizon. Fog uses `ExponentialSquared`, and color
   grading warms twilight and cools night through `temperature`/`tint`.
   The sun is warm and the sky ambient cool, giving lit faces and shadowed
@@ -412,7 +412,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 27`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 28`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
