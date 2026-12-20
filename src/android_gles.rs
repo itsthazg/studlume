@@ -59,31 +59,44 @@ pub fn patch_shadow_sampling_source(source: &str) -> Option<String> {
 
 #[cfg(target_os = "android")]
 mod plugin {
+    use std::sync::atomic::{AtomicU8, Ordering};
+
     use bevy::{
-        pbr::{CORE_3D_SHADOW_MAP_FORMAT, ViewShadowBindings, prepare_lights},
+        camera::Hdr,
+        pbr::{
+            CORE_3D_SHADOW_MAP_FORMAT, ExtractedDirectionalLight, ExtractedPointLight,
+            ViewShadowBindings, prepare_lights,
+        },
         prelude::*,
         render::{
             Render, RenderApp, RenderStartup, RenderSystems,
             render_resource::{
                 Extent3d, Texture, TextureAspect, TextureDescriptor, TextureDimension,
-                TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
+                TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
+                TextureViewDimension,
             },
-            renderer::RenderDevice,
+            renderer::{RenderAdapter, RenderDevice},
         },
         shader::{Shader, Source},
     };
 
+    use crate::camera::MainCamera;
+
     use super::{SHADOW_SAMPLING_PATH, patch_shadow_sampling_source};
+
+    /// `0` until the renderer reports back, then `1` (unsupported) or `2`
+    /// (supported). HDR unlocks the tonemapping/color-grading pass and bloom.
+    static HDR_SUPPORT: AtomicU8 = AtomicU8::new(0);
 
     #[derive(Resource)]
     struct ShadowSamplingShader(Handle<Shader>);
 
     /// Placeholder shadow maps whose GLES texture targets match Bevy's
-    /// cube-array and 2D-array bind-group layout entries. Real-time shadows
-    /// stay disabled on Android, so the engine's fallback textures are never
-    /// sampled; the default one-layer/6-layer textures are classified by
-    /// wgpu-hal as `D2`/`Cube` and log a binding heuristic error every frame
-    /// when bound to the array layout.
+    /// cube-array and 2D-array bind-group layout entries. When no light casts
+    /// shadows the engine's fallback textures are never sampled; the default
+    /// one-layer/6-layer textures are classified by wgpu-hal as `D2`/`Cube`
+    /// and log a binding heuristic error every frame when bound to the array
+    /// layout. With shadow-casting lights the real shadow maps are kept.
     #[derive(Resource)]
     struct AndroidShadowFallbacks {
         point_texture: Texture,
@@ -102,11 +115,14 @@ mod plugin {
                 .resource::<AssetServer>()
                 .load::<Shader>(SHADOW_SAMPLING_PATH);
             app.insert_resource(ShadowSamplingShader(handle))
-                .add_systems(Update, patch_shadow_sampling_shader);
+                .add_systems(
+                    Update,
+                    (patch_shadow_sampling_shader, apply_hdr_when_supported),
+                );
 
             if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
                 render_app
-                    .add_systems(RenderStartup, init_shadow_fallbacks)
+                    .add_systems(RenderStartup, (init_shadow_fallbacks, detect_hdr_support))
                     .add_systems(
                         Render,
                         replace_shadow_view_bindings
@@ -180,13 +196,63 @@ mod plugin {
 
     fn replace_shadow_view_bindings(
         fallbacks: Res<AndroidShadowFallbacks>,
+        directional_lights: Query<&ExtractedDirectionalLight>,
+        point_lights: Query<&ExtractedPointLight>,
         mut views: Query<&mut ViewShadowBindings>,
     ) {
+        let point_shadows = point_lights.iter().any(|light| light.shadow_maps_enabled);
+        let directional_shadows = directional_lights
+            .iter()
+            .any(|light| light.shadow_maps_enabled);
         for mut bindings in &mut views {
-            bindings.point_light_depth_texture = fallbacks.point_texture.clone();
-            bindings.point_light_depth_texture_view = fallbacks.point_view.clone();
-            bindings.directional_light_depth_texture = fallbacks.directional_texture.clone();
-            bindings.directional_light_depth_texture_view = fallbacks.directional_view.clone();
+            // Keep the real shadow map wherever shadows are actually cast.
+            if !point_shadows {
+                bindings.point_light_depth_texture = fallbacks.point_texture.clone();
+                bindings.point_light_depth_texture_view = fallbacks.point_view.clone();
+            }
+            if !directional_shadows {
+                bindings.directional_light_depth_texture = fallbacks.directional_texture.clone();
+                bindings.directional_light_depth_texture_view = fallbacks.directional_view.clone();
+            }
+        }
+    }
+
+    /// Probe the GLES adapter for a half-float render target once the render
+    /// device exists. Mali-class GPUs support it; older drivers do not.
+    fn detect_hdr_support(adapter: Res<RenderAdapter>) {
+        let features = adapter.get_texture_format_features(TextureFormat::Rgba16Float);
+        let supported = features
+            .allowed_usages
+            .contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING);
+        HDR_SUPPORT.store(if supported { 2 } else { 1 }, Ordering::Relaxed);
+        crate::log_milestone(&format!("RENDER hdr_supported={supported}"));
+    }
+
+    /// Switch the main camera to an HDR target once the adapter is known to
+    /// support one, so the engine tonemapping/color-grading pass and bloom
+    /// become available on Android without risking an unsupported format.
+    fn apply_hdr_when_supported(
+        mut commands: Commands,
+        cameras: Query<Entity, With<MainCamera>>,
+        mut applied: Local<bool>,
+    ) {
+        if *applied {
+            return;
+        }
+        match HDR_SUPPORT.load(Ordering::Relaxed) {
+            0 => {}
+            1 => *applied = true,
+            _ => {
+                let mut any = false;
+                for entity in &cameras {
+                    commands.entity(entity).insert(Hdr);
+                    any = true;
+                }
+                if any {
+                    *applied = true;
+                    crate::log_milestone("RENDER hdr enabled");
+                }
+            }
         }
     }
 

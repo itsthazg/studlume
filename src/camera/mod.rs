@@ -5,7 +5,11 @@
 //! right-mouse drag on desktop); distance is driven by
 //! [`PlayerInput::zoom_delta`] (pinch on mobile, mouse wheel on desktop).
 
-use bevy::{light::Skybox, prelude::*, time::Virtual};
+use bevy::{
+    light::{Skybox, VolumetricFog},
+    prelude::*,
+    time::Virtual,
+};
 
 use crate::{GameSet, constants::studs, input::PlayerInput, player::Player};
 
@@ -197,6 +201,14 @@ fn spawn_camera(mut commands: Commands) {
             Msaa::Off,
             Skybox::default(),
             DistanceFog::default(),
+            // Light shafts through the sun's shadow map; the lighting
+            // plugin tunes the step count from the quality preset.
+            VolumetricFog {
+                ambient_intensity: 0.0,
+                jitter: 0.5,
+                step_count: 16,
+                ..default()
+            },
             Projection::Perspective(PerspectiveProjection {
                 fov: CAMERA_FOV_DEGREES.to_radians(),
                 ..default()

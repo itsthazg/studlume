@@ -346,11 +346,14 @@ Important engineering decisions for `studlume`.
   explicitly disjoint (`Without<PlayerShadow>` / `Without<Player>`) because
   both access `Transform`; a unit test initializes the system to catch a
   regression (the v25 build panicked with B0001 at the first update).
-- Android GLES uses conservative rendering: the main camera stays on the LDR
-  swapchain (no `Hdr` component, so the tonemapping/color-grading pass is
-  skipped and bloom remains unavailable) and directional real-time shadow
-  maps stay disabled, while desktop keeps HDR, tone mapping, bloom and
-  shadows. Heavy post effects were already disabled on Android.
+- Android GLES starts on the LDR swapchain like before, but AndroidGlesPlugin
+  now probes the adapter for a half-float render target during render startup
+  and switches the main camera to `Hdr` when supported, which enables the
+  engine tonemapping/color-grading pass and bloom. Directional real-time
+  shadow maps are enabled on Android too (they also feed volumetric light
+  shafts), and the camera carries `VolumetricFog` with a quality-scaled step
+  count while the sun carries `VolumetricLight`. Bloom and SSAO stay
+  capability-gated; SSAO still needs storage textures the GLES device lacks.
 - Android requests `max_storage_buffers_per_shader_stage = 0` through
   `WgpuSettings::constrained_limits` (other limits stay at their defaults,
   clamped by `or_worse_values_from`). The v15 device log showed the real
@@ -409,7 +412,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 26`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 27`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

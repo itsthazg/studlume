@@ -19,10 +19,14 @@
 use bevy::{
     anti_alias::fxaa::Fxaa,
     asset::RenderAssetUsages,
+    camera::Hdr,
     color::LinearRgba,
     core_pipeline::tonemapping::Tonemapping,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
-    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, Skybox},
+    light::{
+        CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, Skybox,
+        VolumetricFog, VolumetricLight,
+    },
     material::AlphaMode,
     pbr::ScreenSpaceAmbientOcclusion,
     post_process::{bloom::Bloom, effect_stack::Vignette},
@@ -190,6 +194,15 @@ impl QualityPreset {
     /// the most expensive post effect in the stack on mobile GPUs).
     pub fn ssao_enabled(self) -> bool {
         matches!(self, QualityPreset::High)
+    }
+
+    /// Raymarching steps for volumetric fog (higher is smoother, slower).
+    pub fn volumetric_steps(self) -> u32 {
+        match self {
+            QualityPreset::Low => 8,
+            QualityPreset::Medium => 16,
+            QualityPreset::High => 28,
+        }
     }
 
     /// Minimum time in seconds between sky cubemap regenerations.
@@ -754,11 +767,12 @@ fn setup_celestial_lights(mut commands: Commands) {
         DirectionalLight {
             color: Color::WHITE,
             illuminance: SUN_MAX_ILLUMINANCE,
-            // Android GLES stays without real-time shadow maps.
-            shadow_maps_enabled: !cfg!(target_os = "android"),
+            // Shadows feed both the PBR pass and the volumetric light shafts.
+            shadow_maps_enabled: true,
             ..default()
         },
         Transform::from_xyz(20.0, 50.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
+        VolumetricLight,
         CascadeShadowConfigBuilder {
             num_cascades: QualityPreset::Medium.shadow_cascades(),
             minimum_distance: 0.1,
@@ -828,6 +842,8 @@ type LightingCameraQuery<'w, 's> = Query<
         Option<&'static mut Vignette>,
         Option<&'static mut Fxaa>,
         Option<&'static mut ScreenSpaceAmbientOcclusion>,
+        Has<Hdr>,
+        Option<&'static mut VolumetricFog>,
     ),
     (With<MainCamera>, Without<Sun>, Without<Moon>),
 >;
@@ -876,8 +892,7 @@ fn apply_lighting(
         light.illuminance = SUN_MAX_ILLUMINANCE * params.day * brightness;
         let [r, g, b] = sun_color(params.twilight);
         light.color = Color::srgb(r, g, b);
-        // Android GLES keeps shadow maps disabled.
-        light.shadow_maps_enabled = !cfg!(target_os = "android") && params.day > 0.01;
+        light.shadow_maps_enabled = params.day > 0.01;
         let dir = params.sun_dir.normalize_or_zero();
         *transform = Transform::from_translation(dir * 50.0).looking_at(Vec3::ZERO, Vec3::Y);
         if quality_changed {
@@ -943,6 +958,8 @@ fn apply_lighting(
         vignette,
         fxaa,
         ssao,
+        has_hdr,
+        volumetric_fog,
     )) = camera_query.single_mut()
     {
         if skybox.image.as_ref() != Some(&sky_image.handle) {
@@ -956,8 +973,11 @@ fn apply_lighting(
             density: fog_density(lighting.fog),
         };
 
-        let bloom_wanted =
-            post_effects_allowed() && quality.bloom_enabled() && lighting.bloom > 0.001;
+        // Bloom needs an HDR view; Android gets one only when the GLES
+        // device can render to a half-float target (decided at runtime).
+        let bloom_wanted = quality.bloom_enabled()
+            && lighting.bloom > 0.001
+            && (post_effects_allowed() || has_hdr);
         let desired_intensity =
             (lighting.bloom * BLOOM_MAX_INTENSITY).clamp(0.0, BLOOM_MAX_INTENSITY);
         match bloom {
@@ -983,6 +1003,18 @@ fn apply_lighting(
         let target_msaa = quality.msaa();
         if msaa.samples() != target_msaa.samples() {
             *msaa = target_msaa;
+        }
+
+        // Volumetric fog / light shafts: no environment map, so ambient
+        // contribution is zero; steps follow the quality preset.
+        if let Some(mut fog) = volumetric_fog {
+            let steps = quality.volumetric_steps();
+            if fog.step_count != steps {
+                fog.step_count = steps;
+            }
+            if fog.ambient_intensity != 0.0 {
+                fog.ambient_intensity = 0.0;
+            }
         }
 
         // Tone mapping curve and exposure (color grading).
