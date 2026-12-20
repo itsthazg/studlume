@@ -342,7 +342,10 @@ Important engineering decisions for `studlume`.
   (FXAA at Medium, and at High where Android has no MSAA); bloom and SSAO
   stay off there. The player gets a soft blob shadow projected from a long
   downward `RayCaster`, so the avatar stays grounded on GLES where real-time
-  shadows are disabled.
+  shadows are disabled. The shadow system's player and shadow queries are
+  explicitly disjoint (`Without<PlayerShadow>` / `Without<Player>`) because
+  both access `Transform`; a unit test initializes the system to catch a
+  regression (the v25 build panicked with B0001 at the first update).
 - Android GLES uses conservative rendering: the main camera stays on the LDR
   swapchain (no `Hdr` component, so the tonemapping/color-grading pass is
   skipped and bloom remains unavailable) and directional real-time shadow
@@ -406,7 +409,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 25`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 26`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

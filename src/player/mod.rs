@@ -407,9 +407,13 @@ fn spawn_player_shadow(
 
 /// Project the blob shadow onto the ground below the player, shrinking and
 /// fading with jump height.
+#[allow(clippy::type_complexity)]
 fn update_player_shadow(
-    players: Query<(Entity, &Transform, &RayCaster, &RayHits), With<Player>>,
-    mut shadows: Query<(&mut Transform, &mut Visibility), With<PlayerShadow>>,
+    players: Query<
+        (Entity, &Transform, &RayCaster, &RayHits),
+        (With<Player>, Without<PlayerShadow>),
+    >,
+    mut shadows: Query<(&mut Transform, &mut Visibility), (With<PlayerShadow>, Without<Player>)>,
 ) {
     let Ok((player_entity, player_transform, ray, hits)) = players.single() else {
         return;
@@ -620,6 +624,18 @@ mod tests {
         assert!((moved.x - 3.0).abs() < 1e-5);
         let arrived = approach(moved, target, 50.0);
         assert_eq!(arrived, target);
+    }
+
+    #[test]
+    fn blob_shadow_queries_are_disjoint() {
+        // Initializing the system validates its queries; this used to panic
+        // with B0001 because both queries accessed `Transform`.
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world
+            .run_system_once(update_player_shadow)
+            .expect("blob shadow system should initialize");
     }
 
     #[test]
