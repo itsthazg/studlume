@@ -75,19 +75,30 @@ impl Default for BootConfig {
 /// Handle of the boot logo texture, loaded while plugins are built so the
 /// first `OnEnter(Boot)` (which runs before `Startup`) already has it.
 #[derive(Resource, Debug, Clone)]
-pub struct BootLogoHandle(pub Handle<Image>);
+pub struct BootLogoHandle {
+    pub image: Handle<Image>,
+    /// Sub-rectangle of the artwork holding the glow, cube and wordmark.
+    /// Landscape windows show only this region so the logo stays large
+    /// without cropping the wordmark.
+    pub landscape_rect: Rect,
+}
 
 impl FromWorld for BootLogoHandle {
     fn from_world(world: &mut World) -> Self {
         // Both the boot splash and the loading background use the full
         // icon_boot artwork; the small variant is only a weak-device fallback.
-        let path = if world.resource::<BootConfig>().use_full_logo {
-            LOGO_FULL_PATH
+        let (path, landscape_rect) = if world.resource::<BootConfig>().use_full_logo {
+            // Measured content bounds of boot_logo.png (1080x2400).
+            (LOGO_FULL_PATH, Rect::new(0.0, 530.0, 1080.0, 1310.0))
         } else {
-            LOGO_SMALL_PATH
+            // Same region in boot_logo_small.png (540x1200).
+            (LOGO_SMALL_PATH, Rect::new(0.0, 200.0, 540.0, 822.0))
         };
         let asset_server = world.resource::<AssetServer>();
-        Self(asset_server.load::<Image>(path))
+        Self {
+            image: asset_server.load::<Image>(path),
+            landscape_rect,
+        }
     }
 }
 
@@ -172,10 +183,31 @@ pub fn ease_in_out_cubic(t: f32) -> f32 {
     }
 }
 
+/// Fit `image` inside `container` keeping aspect ratio (letterbox).
+pub fn contain_size(container: Vec2, image: Vec2) -> Vec2 {
+    let scale = (container.x / image.x).min(container.y / image.y);
+    image * scale.max(0.0)
+}
+
 /// Scale `image` to cover `container` keeping aspect ratio (may overflow).
 pub fn cover_size(container: Vec2, image: Vec2) -> Vec2 {
     let scale = (container.x / image.x).max(container.y / image.y);
     image * scale.max(0.0)
+}
+
+/// Size and optional source rectangle for the boot artwork.
+///
+/// Portrait windows fill the screen with the whole artwork (cover). In
+/// landscape the artwork is cropped to [`BootLogoHandle::landscape_rect`]
+/// and fitted inside the window, so the wordmark is never cut off and the
+/// logo does not shrink to a narrow strip.
+pub fn artwork_layout(window: Vec2, full: Vec2, landscape_rect: Rect) -> (Vec2, Option<Rect>) {
+    if window.x > window.y {
+        let crop = Vec2::new(landscape_rect.width(), landscape_rect.height());
+        (contain_size(window, crop), Some(landscape_rect))
+    } else {
+        (cover_size(window, full), None)
+    }
 }
 
 pub struct LoadingPlugin;
@@ -328,7 +360,7 @@ fn boot_bundle(logo: Handle<Image>) -> impl Bundle {
 }
 
 fn spawn_boot_screen(mut commands: Commands, logo: Res<BootLogoHandle>) {
-    commands.spawn(boot_bundle(logo.0.clone()));
+    commands.spawn(boot_bundle(logo.image.clone()));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -341,6 +373,7 @@ fn update_boot(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     window: Query<&Window, With<PrimaryWindow>>,
+    logo: Res<BootLogoHandle>,
     mut artwork: Query<(&mut Node, &mut ImageNode), With<BootLogoImg>>,
 ) {
     let now = time.elapsed().as_secs_f32();
@@ -371,13 +404,15 @@ fn update_boot(
     // Start slightly zoomed in so the artwork covers the whole screen at
     // every moment of the animation, then settle to the exact cover size.
     let scale = 1.06 - 0.06 * fade_in;
-    let size = cover_size(window_size, LOGO_ASPECT) * scale;
+    let (base, rect) = artwork_layout(window_size, LOGO_ASPECT, logo.landscape_rect);
+    let size = base * scale;
     let pos = (window_size - size) / 2.0;
     if let Ok((mut node, mut image)) = artwork.single_mut() {
         node.width = Val::Px(size.x);
         node.height = Val::Px(size.y);
         node.left = Val::Px(pos.x);
         node.top = Val::Px(pos.y);
+        image.rect = rect;
         image.color = Color::srgba(1.0, 1.0, 1.0, fade_in);
     }
 }
@@ -422,7 +457,7 @@ fn loading_bundle(logo: Handle<Image>) -> impl Bundle {
 }
 
 fn spawn_loading_screen(mut commands: Commands, logo: Res<BootLogoHandle>) {
-    commands.spawn(loading_bundle(logo.0.clone()));
+    commands.spawn(loading_bundle(logo.image.clone()));
     crate::log_milestone("LOADING screen built");
 }
 
@@ -435,13 +470,13 @@ fn update_loading(
     mut timers: ResMut<FlowTimers>,
     mut fade: ResMut<FadeState>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut bg: Query<&mut Node, With<LoadingBg>>,
+    mut bg: Query<(&mut Node, &mut ImageNode), With<LoadingBg>>,
 ) {
     let now = time.elapsed().as_secs_f32();
     let elapsed = (now - timers.loading_started).max(0.0);
 
     if !timers.logo_done {
-        match asset_server.load_state(logo.0.id()) {
+        match asset_server.load_state(logo.image.id()) {
             LoadState::Loaded | LoadState::Failed(_) => timers.logo_done = true,
             LoadState::NotLoaded | LoadState::Loading => {}
         }
@@ -454,14 +489,15 @@ fn update_loading(
         let window_size = Vec2::new(window.width(), window.height());
         if window_size.x > 0.0
             && window_size.y > 0.0
-            && let Ok(mut node) = bg.single_mut()
+            && let Ok((mut node, mut image)) = bg.single_mut()
         {
-            let size = cover_size(window_size, LOGO_ASPECT);
+            let (size, rect) = artwork_layout(window_size, LOGO_ASPECT, logo.landscape_rect);
             let pos = (window_size - size) / 2.0;
             node.width = Val::Px(size.x);
             node.height = Val::Px(size.y);
             node.left = Val::Px(pos.x);
             node.top = Val::Px(pos.y);
+            image.rect = rect;
         }
     }
 
@@ -693,21 +729,24 @@ mod tests {
     }
 
     #[test]
-    fn artwork_covers_every_orientation() {
-        let image = Vec2::new(1080.0, 2400.0);
-        for window in [
-            Vec2::new(2400.0, 1080.0),
-            Vec2::new(600.0, 800.0),
-            Vec2::splat(100.0),
-        ] {
-            let covered = cover_size(window, image);
-            assert!((covered.x / covered.y - image.x / image.y).abs() < 1e-4);
-            assert!(covered.x >= window.x && covered.y >= window.y);
-        }
-        assert_eq!(
-            cover_size(Vec2::splat(100.0), Vec2::splat(10.0)),
-            Vec2::splat(100.0)
-        );
+    fn artwork_layout_fills_portrait_and_keeps_landscape_wordmark() {
+        let full = Vec2::new(1080.0, 2400.0);
+        let crop = Rect::new(0.0, 530.0, 1080.0, 1310.0);
+
+        // Landscape: fitted to the logo region, never wider than the window.
+        let landscape = Vec2::new(2400.0, 1080.0);
+        let (size, rect) = artwork_layout(landscape, full, crop);
+        assert_eq!(rect, Some(crop));
+        assert!((size.x / size.y - crop.width() / crop.height()).abs() < 1e-4);
+        assert!(size.x <= landscape.x && size.y <= landscape.y);
+        assert!((size.y - landscape.y).abs() < 1e-3);
+
+        // Portrait: full artwork, covering the window.
+        let portrait = Vec2::new(600.0, 800.0);
+        let (size, rect) = artwork_layout(portrait, full, crop);
+        assert_eq!(rect, None);
+        assert!((size.x / size.y - full.x / full.y).abs() < 1e-4);
+        assert!(size.x >= portrait.x && size.y >= portrait.y);
     }
 
     #[test]
