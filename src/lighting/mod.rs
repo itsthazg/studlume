@@ -2040,6 +2040,7 @@ mod tests {
         assert!(!volumetric_wanted(&lighting, &noon));
 
         lighting.brightness = 1.0;
+        assert!(volumetric_wanted(&lighting, &noon));
         #[cfg(target_os = "android")]
         {
             lighting.quality = QualityPreset::Low;
