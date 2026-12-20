@@ -81,14 +81,22 @@ Important engineering decisions for `studlume`.
 - Sun path: rises east (+X) at 6:00, high at 12:00, sets west (-X) at 18:00,
   with a -0.35 Z tilt so shadows are not axis-aligned. A non-shadow-casting
   blue moon light takes over at night.
-- Sky is a runtime-generated procedural cubemap (6 faces x face_size, 16/32/64
-  by quality) with a zenith/horizon gradient, sun glow/disc, moon and cube
-  stars. It is rebuilt immediately when quality changes resolution and
-  refreshed on a timer while time advances (timer uses real time so sky edits
-  still show while paused).
+- Sky is a runtime-generated procedural cubemap (6 faces x face_size: 32/64/96
+  px on desktop and 32/64/64 px on Android for Low/Medium/High) with a
+  zenith/horizon gradient, sun glow/disc, moon and cube stars. It is rebuilt
+  immediately when quality changes resolution and refreshed on a timer while
+  time advances (timer uses real time so sky edits still show while paused):
+  0.5/0.3/0.2 s on desktop and 1.5/0.8/0.5 s on Android for Low/Medium/High.
+  Each rebuild precomputes the wind phase, sun azimuth, palette, sun visibility
+  and cirrus tint once, replaces fixed integer `powf` calls with multiplication
+  chains, and uses early-exit FBM helpers so clear-sky texels usually evaluate
+  only one or two noise octaves (cumulus coverage, sun-lit shading and cirrus
+  all bound the remaining octaves exactly; unit tests compare against the full
+  FBM).
 - Fog is exponential on the camera (`density = fog * 0.012` per meter), color
-  matched to the sky horizon and `ClearColor`. Bloom is a camera component and
-  requires `Hdr`; it is inserted/removed as needed and unavailable on Low.
+  matched to the sky horizon and `ClearColor`. Bloom is a camera component,
+  inserted/removed as needed, and unavailable on Low and on Android (strictly
+  gated by `post_effects_allowed`, even when HDR is active).
 - Volumetric fog is a single `FogVolume` unit cube centered on the player
   (`VolumetricFogVolume`), scaled to a side of 22/48/88 m for
   Low/Medium/High (half extent 11/24/44 m). The cube is kept small enough that
@@ -96,50 +104,71 @@ Important engineering decisions for `studlume`.
   13.44 m) stays inside the sun's shadow cascade range (35/60/100 m); outside
   the cascades directional in-scattering is zero, so fog there would only
   darken the scene.
-  - Density follows daylight: `density_factor = 0.016 * (0.25 + 0.75 * day)`
-    (0.004 at night to 0.016 at noon), with absorption 0.12, scattering 0.45,
-    Henyey-Greenstein asymmetry 0.6 and `light_intensity = 1.0`. The fog color
-    is the sky horizon palette mixed 30% toward white so the sun in-scattering
-    picks up sunrise/sunset warmth and daylight blue.
+  - Density follows daylight and fades to zero at night (the sun is the only
+    volumetric light): `density_factor = 0.0075 * day.clamp(0, 1)`, with
+    absorption 0.01, scattering 0.14, Henyey-Greenstein asymmetry 0.6 and
+    `light_intensity = 5.3`. Noon extinction is about `0.001125 /m`, so a ray
+    crossing the whole 88 m High cube loses about 9.4% (the worst diagonal plus
+    camera-offset ray still keeps over 90% transmittance), while the per-meter
+    in-scattering coefficient remains about 0.0056 for visible shafts. The fog
+    color is the sky horizon palette mixed 30% toward white so the sun
+    in-scattering picks up sunrise/sunset warmth and daylight blue.
   - `VolumetricFog` on the camera keeps `ambient_intensity = 0`: Bevy's
     ambient fog term applies `exp(-ray_length * (absorption + scattering))`
     without the volume's density factor, so it collapses to black on long
     rays instead of matching the fog density. Lighting comes from the sun's
     `VolumetricLight` in-scattering, which is also what creates the light
     shafts.
-  - Raymarch steps are 8/16/28 for Low/Medium/High on desktop and 6/10/16 on
-    Android, where the full-screen pass is bandwidth-bound.
+  - `apply_lighting` inserts/removes both the camera's `VolumetricFog` and the
+    sun's `VolumetricLight` based on preset and daylight (only when the preset
+    enables the pass, `day > 0.001` and brightness > 0). With no
+    `VolumetricLight`, engine fog extraction clears render-world fog state, so
+    no full-screen raymarch is recorded; the `FogVolume` itself is only
+    updated while the preset enables the pass (its density fades to zero at
+    night).
+  - Raymarch steps are 8/16/28 for Low/Medium/High on desktop; Android disables
+    the pass on Low/Medium (0 steps) and runs 8 steps on High, where the
+    full-screen pass is bandwidth-bound.
 - Quality presets: Low (512 shadow, 1 cascade, 35 m, no bloom, MSAA off, 32 px
-  sky), Medium (1024, 2, 60 m, bloom, MSAA off, 64 px), High (2048, 4, 100 m,
-  bloom, MSAA 4x, 96 px sky on desktop / 64 px on Android), default Medium.
+  sky), Medium (1024, 2, 60 m, bloom on desktop, MSAA off, 64 px), High (2048,
+  4, 100 m, bloom on desktop, MSAA 4x on desktop / off on Android, 96 px sky
+  on desktop / 64 px on Android), default Medium.
 - Tone mapping is an explicit camera component driven by
   `Lighting::tone_mapping` (ACES by default; Reinhard/Linear/Off cycle from
   the pause menu) with `Lighting::exposure` applied through `ColorGrading`.
   LUT-based curves are avoided because they need an extra cargo feature.
-- Post effects are quality-gated in `apply_lighting`: vignette on
-  Medium/High, FXAA only on Medium (where MSAA is off), and SSAO only on
-  High (the most expensive effect on mobile GPUs). All use the engine's
-  built-in components/plugins; no new dependencies.
+- Post effects are quality-gated in `apply_lighting`: vignette on Medium/High
+  everywhere, FXAA where MSAA is off (Medium everywhere, High on Android), and
+  SSAO only on High and only where `post_effects_allowed()` (desktop). Bloom
+  and SSAO are skipped together on Android, while vignette and FXAA are cheap
+  full-screen passes that still run there. All use the engine's built-in
+  components/plugins; no new dependencies.
 - Ambient VFX: 36 small emissive cubes drift around the player (warm dust
   by day, green-yellow motes at night, shown as hidden on Low quality).
-  They share one mesh/material, so the cost is a handful of tiny draws.
+  They share one mesh/material, and the material's emissive is only written at
+  ~15 Hz or when the day/night factors move; the Low hidden state writes
+  `Visibility` only when it changes. The sun flare billboard (additive
+  soft-disc plane placed toward the sun, fading in as it enters the view)
+  provides the cinematic sun glow on all platforms, hidden at Low quality,
+  with transform/visibility/material updates dirty-checked so hidden frames
+  do not touch the shared material asset.
 - Renderer backends are pinned per platform in `platform_backends`
   (`src/lib.rs`): GL on Android (with the highest OpenGL ES 3.x version the
   driver supports) and on Linux PCs, DirectX 12 on Windows PCs, engine
   default elsewhere. The Vulkan path crashes during renderer creation on
-  some mobile GPUs, which is why Android does not use it. The heavy post
-  passes (bloom, vignette, FXAA, SSAO) are skipped on Android regardless
-  of preset; tone mapping, fog and shadows still apply. A sun
-  flare billboard (additive soft-disc plane placed toward the sun, fading
-  in as it enters the view) provides the cinematic sun glow on all
-  platforms, hidden at Low quality.
+  some mobile GPUs, which is why Android does not use it. On Android, bloom
+  and SSAO are skipped via `post_effects_allowed()` while vignette and FXAA
+  remain; volumetric fog is High-only at 8 steps, and HDR is enabled at
+  runtime when the driver supports half-float targets so tone mapping, color
+  grading, fog and shadows still apply.
 
 ## UI, pause and state
 
 - Systems must not request overlapping mutable access to the same component
   through separate queries: Bevy panics with B0001 at system initialization.
   Give each query disjoint filters (`With<A>` vs `Without<A>`) or wrap them in
-  a `ParamSet` (used by `animate_r6_limbs` and `update_ambient_particles`).
+  a `ParamSet` (used by `animate_r6_limbs`; `update_ambient_particles` uses
+  `Without<Player>` on its particle query).
   A successful compile does not catch this; systems are
   validated when the app initializes its schedules.
 - `AppState { Boot, Loading, MainMenu, Playing, Paused }` (default `Boot`)
@@ -355,27 +384,34 @@ Important engineering decisions for `studlume`.
   with a 4x4 Bayer dither so the smooth gradient does not band, and the palette carries a sun-side horizon haze plus a pink
   anti-solar twilight belt. Drifting FBM clouds projected onto a cloud plane
   (sun-lit edges, shadowed cores, plus thin cirrus streaks) add depth (white by day, warm at twilight, dim blue at night) and the star
-  field fades near the horizon. Fog uses `ExponentialSquared`, and color
+  field fades near the horizon. The rebuild hot path precomputes the wind
+  phase, sun azimuth, palette and tints once per cubemap, uses multiplication
+  chains for fixed integer powers, and exits FBM octaves early when the
+  remaining octaves cannot change the smoothstep result (exact, covered by
+  reference tests). Fog uses `ExponentialSquared`, and color
   grading warms twilight and cools night through `temperature`/`tint`.
   The sun is warm and the sky ambient cool, giving lit faces and shadowed
   faces different hues instead of a flat wash.
-- Vignette and FXAA are simple full-screen passes and now run on Android too
+- Vignette and FXAA are simple full-screen passes and run on Android too
   (FXAA at Medium, and at High where Android has no MSAA); bloom and SSAO
-  stay off there. The player gets a soft blob shadow projected from a long
-  downward `RayCaster`, so the avatar stays grounded on GLES where real-time
-  shadows are disabled. The shadow system's player and shadow queries are
+  stay off there via `post_effects_allowed()`. The player gets a soft blob
+  shadow projected from a long downward `RayCaster` as a contact cue. The
+  shadow system's player and shadow queries are
   explicitly disjoint (`Without<PlayerShadow>` / `Without<Player>`) because
   both access `Transform`; a unit test initializes the system to catch a
   regression (the v25 build panicked with B0001 at the first update).
 - Android GLES starts on the LDR swapchain, but `AndroidGlesPlugin` probes
   the adapter for a half-float render target during render startup and
   switches the main camera to `Hdr` when supported, which enables the engine
-  tonemapping/color-grading pass and bloom. Directional real-time shadow maps
-  are enabled on Android too (they also feed volumetric light shafts), and the
-  camera carries `VolumetricFog` with a quality-scaled step count while the
-  sun carries `VolumetricLight`; the shader patch below makes the fog pipeline
-  compile on GLES. Bloom and SSAO stay capability-gated; SSAO still needs
-  storage textures the GLES device lacks.
+  tonemapping/color-grading pass (the PBR shader applies `view.exposure`
+  itself either way, and bloom stays off on Android regardless). Directional
+  real-time shadow maps are enabled on Android too (they also feed volumetric
+  light shafts); the camera's `VolumetricFog` and the sun's `VolumetricLight`
+  are inserted/removed by `apply_lighting` only while the preset enables the
+  pass and the sun lights the fog (so Android runs it on High only, and at
+  night/low brightness the pass is removed entirely). The shader patch below
+  makes the fog pipeline compile on GLES. SSAO stays off on Android with the
+  other gated heavy post pass.
 - Android requests `max_storage_buffers_per_shader_stage = 0` through
   `WgpuSettings::constrained_limits` (other limits stay at their defaults,
   clamped by `or_worse_values_from`). The v15 device log showed the real
@@ -457,6 +493,39 @@ Important engineering decisions for `studlume`.
   shadow-casting lights (point lights are never used; the sun stops casting
   at night). When the sun casts shadows (daytime) the real shadow maps stay
   bound; desktop keeps the engine's real shadow textures.
+- v30 lighting/performance pass (reported v29 regression: scene too dark and
+  app still laggy):
+  - Root cause of the darkness was v29's volumetric `FogVolume` extinction
+    (`~0.00912 /m` at noon) darkening the whole background while its
+    in-scattering was too weak to compensate. v30 retunes the volume
+    (`density 0.0075`, absorption 0.01, scattering 0.14, asymmetry 0.6,
+    light 5.3), fades density to zero at night (`0.0075 * day`), and adds a
+    transmittance helper with unit tests proving noon loss stays under 10%
+    even on the worst High-quality ray.
+  - The volumetric pass is no longer always on: Android disables it on
+    Low/Medium (0 steps) and runs 8 steps on High; desktop keeps 8/16/28. At
+    night or `brightness == 0` the camera `VolumetricFog` and sun
+    `VolumetricLight` components are removed through `Commands`, so the
+    render graph never records the raymarch.
+  - Bloom and SSAO are strictly disabled on Android via
+    `post_effects_allowed()` (bloom no longer piggybacks on `Hdr`; Android's
+    runtime HDR insertion stays because Bevy's tonemapping/ColorGrading node
+    returns early without `Hdr`). Vignette and FXAA remain enabled on Android;
+    earlier docs claiming all four post passes were skipped were corrected.
+  - Sky rebuild cost is cut by precomputing per-rebuild frame constants
+    (`SkyFrame`), using multiply chains instead of `powf`, sharing the
+    cumulus coverage FBM value with cloud lighting, and early-exiting FBM
+    octaves with exact bounds. Refresh intervals are 0.5/0.3/0.2 s desktop and
+    1.5/0.8/0.5 s Android. A `CurrentSky` resource caches per-frame sky params
+    for the particle/flare/fog systems, which run `.after(apply_lighting)`.
+  - Hot-path systems now compare-before-write: `apply_lighting` guards sun,
+    moon, ambient, skybox, fog, grading, bloom, vignette, MSAA and volumetric
+    component/asset writes; particle material emissive updates are quantized
+    to ~15 Hz/day-night changes and visibility writes only on change; sun
+    flare transform/visibility/material updates are dirty-checked.
+  - Release metadata bumps `versionCode` to 30 (`versionName 0.1.0`).
+    Verification on a real device still needs a fresh v30 log/screenshot/FPS
+    because the only available device log is from v28.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -470,7 +539,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 29`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 30`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

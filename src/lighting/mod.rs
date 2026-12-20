@@ -19,7 +19,6 @@
 use bevy::{
     anti_alias::fxaa::Fxaa,
     asset::RenderAssetUsages,
-    camera::Hdr,
     color::LinearRgba,
     core_pipeline::tonemapping::Tonemapping,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
@@ -61,16 +60,22 @@ pub const FOG_DENSITY_PER_UNIT: f32 = 0.012;
 pub fn fog_density(amount: f32) -> f32 {
     amount.clamp(0.0, 1.0) * FOG_DENSITY_PER_UNIT
 }
-/// Volumetric fog density at full daylight (scaled down at night/twilight).
-pub const FOG_VOLUME_DENSITY: f32 = 0.016;
+/// Volumetric fog density at full daylight (zero at night, ramps with `day`).
+///
+/// The fog cube's extinction coefficient is
+/// `density * (absorption + scattering)` — about `0.001125 /m` at noon, so a
+/// ray crossing the whole High-quality cube (88 m) loses under ten percent of
+/// the background light. Scattering and `light_intensity` are tuned instead
+/// to keep the sun's light shafts bright without darkening the scene.
+pub const FOG_VOLUME_DENSITY: f32 = 0.0075;
 /// Volumetric fog absorption coefficient.
-pub const FOG_VOLUME_ABSORPTION: f32 = 0.12;
+pub const FOG_VOLUME_ABSORPTION: f32 = 0.01;
 /// Volumetric fog scattering coefficient.
-pub const FOG_VOLUME_SCATTERING: f32 = 0.45;
+pub const FOG_VOLUME_SCATTERING: f32 = 0.14;
 /// Henyey-Greenstein asymmetry: positive values brighten fog toward the sun.
 pub const FOG_VOLUME_ASYMMETRY: f32 = 0.6;
 /// Artistic gain applied to the sun's in-scattering inside the fog.
-pub const FOG_VOLUME_LIGHT_INTENSITY: f32 = 1.0;
+pub const FOG_VOLUME_LIGHT_INTENSITY: f32 = 5.3;
 
 /// Half the side length of the camera-following volumetric fog cube, in
 /// meters. Kept inside the sun's shadow cascades so every raymarch sample can
@@ -84,8 +89,18 @@ pub fn fog_volume_half_extent(quality: QualityPreset) -> f32 {
 }
 
 /// Volumetric fog density factor for a day factor (`0..=1`).
+///
+/// The sun is the only volumetric light, so fog at night would contribute no
+/// in-scattering and only dim the background; density fades to zero there.
 pub fn fog_volume_density(day: f32) -> f32 {
-    FOG_VOLUME_DENSITY * (0.25 + 0.75 * day.clamp(0.0, 1.0))
+    FOG_VOLUME_DENSITY * day.clamp(0.0, 1.0)
+}
+
+/// Fraction of background light that survives `distance` meters of
+/// volumetric fog at a day factor (`0..=1`), from Beer-Lambert extinction.
+pub fn fog_volume_transmittance(distance: f32, day: f32) -> f32 {
+    (-distance.max(0.0) * fog_volume_density(day) * (FOG_VOLUME_ABSORPTION + FOG_VOLUME_SCATTERING))
+        .exp()
 }
 
 /// Volumetric fog tint for the current sky: horizon haze pulled toward white,
@@ -233,15 +248,24 @@ impl QualityPreset {
         matches!(self, QualityPreset::High)
     }
 
-    /// Raymarching steps for volumetric fog (higher is smoother, slower).
+    /// Whether volumetric fog light shafts run at this preset.
+    ///
+    /// The pass is a full-screen raymarch that samples the sun's shadow maps
+    /// for every fogged pixel. On Android it is reserved for High quality;
+    /// Low and Medium skip it entirely so the GPU never runs the pass.
+    pub fn volumetric_enabled(self) -> bool {
+        self.volumetric_steps() > 0
+    }
+
+    /// Raymarching steps for volumetric fog (0 disables the pass).
     ///
     /// The pass is full-screen and mobile GLES is bandwidth-bound, so Android
-    /// runs a tighter step budget than desktop at the same preset.
+    /// only enables it on High and with a tighter step budget than desktop.
     pub fn volumetric_steps(self) -> u32 {
         match self {
-            QualityPreset::Low if cfg!(target_os = "android") => 6,
-            QualityPreset::Medium if cfg!(target_os = "android") => 10,
-            QualityPreset::High if cfg!(target_os = "android") => 16,
+            QualityPreset::Low if cfg!(target_os = "android") => 0,
+            QualityPreset::Medium if cfg!(target_os = "android") => 0,
+            QualityPreset::High if cfg!(target_os = "android") => 8,
             QualityPreset::Low => 8,
             QualityPreset::Medium => 16,
             QualityPreset::High => 28,
@@ -249,11 +273,18 @@ impl QualityPreset {
     }
 
     /// Minimum time in seconds between sky cubemap regenerations.
+    ///
+    /// The day cycle is slow (24 h per 10 minutes by default), so a few
+    /// refreshes per second already look continuous. Android rebuilds less
+    /// often because the CPU-side cubemap generation competes with the frame.
     pub fn sky_refresh_interval(self) -> f32 {
         match self {
-            QualityPreset::Low => 0.3,
-            QualityPreset::Medium => 0.15,
-            QualityPreset::High => 0.08,
+            QualityPreset::Low if cfg!(target_os = "android") => 1.5,
+            QualityPreset::Medium if cfg!(target_os = "android") => 0.8,
+            QualityPreset::High if cfg!(target_os = "android") => 0.5,
+            QualityPreset::Low => 0.5,
+            QualityPreset::Medium => 0.3,
+            QualityPreset::High => 0.2,
         }
     }
 }
@@ -558,28 +589,94 @@ fn value_noise_2d(p: Vec2) -> f32 {
     ab + (ce - ab) * u.y
 }
 
+/// Amplitudes of the five FBM octaves. Their sum (plus each octave's
+/// contribution) is exact in binary floating point, so partial sums can bound
+/// the final value safely.
+const CLOUD_AMPLITUDES: [f32; 5] = [0.5, 0.25, 0.125, 0.0625, 0.03125];
+/// Maximum contribution of the octaves after octave `i`.
+const CLOUD_REMAINING: [f32; 5] = [0.46875, 0.21875, 0.09375, 0.03125, 0.0];
+
 /// Fractal cloud noise (five octaves of value noise).
 fn cloud_fbm(p: Vec2) -> f32 {
     let mut total = 0.0;
-    let mut amplitude = 0.5;
     let mut frequency = 1.0;
-    for _ in 0..5 {
+    for amplitude in CLOUD_AMPLITUDES {
         total += value_noise_2d(p * frequency) * amplitude;
         frequency *= 2.03;
-        amplitude *= 0.5;
     }
     total
 }
 
-/// Cloud-plane coordinates for a direction, drifting with the clock.
+/// Exact [`cloud_fbm`] when it can reach `threshold`; `None` as soon as even
+/// the remaining octaves cannot get there (clear sky, the common case).
+fn cloud_fbm_at_least(p: Vec2, threshold: f32) -> Option<f32> {
+    let mut total = 0.0;
+    let mut frequency = 1.0;
+    for (index, amplitude) in CLOUD_AMPLITUDES.into_iter().enumerate() {
+        total += value_noise_2d(p * frequency) * amplitude;
+        if total + CLOUD_REMAINING[index] <= threshold {
+            return None;
+        }
+        frequency *= 2.03;
+    }
+    Some(total)
+}
+
+/// `smoothstep(edge0, edge1, cloud_fbm(p))`, stopping once the partial sum
+/// plus the remaining octaves already saturates the smoothstep at 0 or 1.
+fn cloud_fbm_smoothstep(p: Vec2, edge0: f32, edge1: f32) -> f32 {
+    let mut total = 0.0;
+    let mut frequency = 1.0;
+    for (index, amplitude) in CLOUD_AMPLITUDES.into_iter().enumerate() {
+        total += value_noise_2d(p * frequency) * amplitude;
+        if total >= edge1 {
+            return 1.0;
+        }
+        if total + CLOUD_REMAINING[index] <= edge0 {
+            return 0.0;
+        }
+        frequency *= 2.03;
+    }
+    smoothstep(edge0, edge1, total)
+}
+
+/// Sun-lit cloud factor: `smoothstep(-0.02, 0.06, here - cloud_fbm(toward))`,
+/// stopping as soon as the remaining octaves cannot change which side of the
+/// smoothstep the difference lands on.
+fn cloud_lit_from(here: f32, toward: Vec2) -> f32 {
+    let mut total = 0.0;
+    let mut frequency = 1.0;
+    for (index, amplitude) in CLOUD_AMPLITUDES.into_iter().enumerate() {
+        total += value_noise_2d(toward * frequency) * amplitude;
+        if here - total >= 0.06 {
+            return 1.0;
+        }
+        if here - (total + CLOUD_REMAINING[index]) <= -0.02 {
+            return 0.0;
+        }
+        frequency *= 2.03;
+    }
+    smoothstep(-0.02, 0.06, here - total)
+}
+
+/// Circular wind offset for the current clock time (continuous across
+/// midnight). Computed once per sky rebuild instead of per texel.
+fn cloud_wind(params: &SkyParams) -> Vec2 {
+    let phase = params.clock_time / 24.0 * std::f32::consts::TAU;
+    Vec2::new(phase.sin() * 3.0, phase.cos() * 2.0)
+}
+
+/// Cloud-plane coordinates for a direction at a precomputed wind offset.
 ///
 /// The direction is projected onto a horizontal plane; coordinates grow
 /// toward the horizon where the projection stretches.
-fn cloud_plane(dir: Vec3, scale: f32, params: &SkyParams) -> Vec2 {
-    // A circular wind phase keeps the clouds continuous across midnight.
-    let phase = params.clock_time / 24.0 * std::f32::consts::TAU;
-    let wind = Vec2::new(phase.sin() * 3.0, phase.cos() * 2.0);
+fn cloud_plane_with_wind(dir: Vec3, scale: f32, wind: Vec2) -> Vec2 {
     Vec2::new(dir.x / dir.y * scale, dir.z / dir.y * scale) + wind
+}
+
+/// Cloud-plane coordinates for a direction, drifting with the clock.
+fn cloud_plane(dir: Vec3, scale: f32, params: &SkyParams) -> Vec2 {
+    cloud_plane_with_wind(dir, scale, cloud_wind(params))
 }
 
 /// Soft cumulus coverage (`0..=1`) for a direction, drifting with the clock.
@@ -589,7 +686,8 @@ pub fn cloud_coverage(direction: Vec3, params: &SkyParams) -> f32 {
         return 0.0;
     }
     let p = cloud_plane(dir, 0.62, params);
-    smoothstep(0.52, 0.66, cloud_fbm(p)) * smoothstep(0.02, 0.2, dir.y)
+    let coverage = cloud_fbm_at_least(p, 0.52).map_or(0.0, |here| smoothstep(0.52, 0.66, here));
+    coverage * smoothstep(0.02, 0.2, dir.y)
 }
 
 /// High, thin cirrus streaks (`0..=1`), stretched along the wind.
@@ -599,8 +697,8 @@ pub fn cirrus_coverage(direction: Vec3, params: &SkyParams) -> f32 {
         return 0.0;
     }
     let p = cloud_plane(dir, 1.1, params) * Vec2::new(1.0, 2.6);
-    let n = cloud_fbm(p * 0.55);
-    smoothstep(0.55, 0.72, n) * smoothstep(0.05, 0.28, dir.y) * 0.22
+    let n = cloud_fbm_smoothstep(p * 0.55, 0.55, 0.72);
+    n * smoothstep(0.05, 0.28, dir.y) * 0.22
 }
 
 /// How strongly a cloud point is lit by the sun (`0..=1`).
@@ -615,8 +713,7 @@ pub fn cloud_light(direction: Vec3, params: &SkyParams) -> f32 {
     let p = cloud_plane(dir, 0.62, params);
     let sun_offset = Vec2::new(params.sun_dir.x, params.sun_dir.z) * 0.12;
     let here = cloud_fbm(p);
-    let toward_sun = cloud_fbm(p + sun_offset);
-    smoothstep(-0.02, 0.06, here - toward_sun)
+    cloud_lit_from(here, p + sun_offset)
 }
 
 /// Cloud color for the current time of day and lighting (`lit` `0..=1`).
@@ -629,29 +726,67 @@ pub fn cloud_tint(params: &SkyParams, lit: f32) -> [f32; 3] {
     mix3(base, twilight, params.twilight.clamp(0.0, 1.0) * 0.85)
 }
 
+/// Per-rebuild sky constants shared by every texel of the cubemap.
+///
+/// Computing these once per rebuild keeps `sin`/`cos` wind, the sun azimuth
+/// and palette mixes out of the per-texel loops.
+struct SkyFrame {
+    zenith: [f32; 3],
+    horizon: [f32; 3],
+    sun_flat: Vec3,
+    sun_visibility: f32,
+    wind: Vec2,
+    sun_offset: Vec2,
+    cirrus_tint: [f32; 3],
+}
+
+impl SkyFrame {
+    fn new(params: &SkyParams) -> Self {
+        let (zenith, horizon) = sky_palette(params);
+        Self {
+            zenith,
+            horizon,
+            sun_flat: Vec3::new(params.sun_dir.x, 0.0, params.sun_dir.z).normalize_or_zero(),
+            sun_visibility: smoothstep(-0.08, 0.04, params.sun_dir.y),
+            wind: cloud_wind(params),
+            sun_offset: Vec2::new(params.sun_dir.x, params.sun_dir.z) * 0.12,
+            cirrus_tint: cloud_tint(params, 0.8),
+        }
+    }
+}
+
 /// Procedural sky color (sRGB `0..=1`) for a world direction.
 pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
+    sky_color_with_frame(direction, params, &SkyFrame::new(params))
+}
+
+fn sky_color_with_frame(direction: Vec3, params: &SkyParams, frame: &SkyFrame) -> [f32; 3] {
     let dir = direction.normalize_or_zero();
-    let (zenith, horizon) = sky_palette(params);
 
     let up = dir.y.clamp(0.0, 1.0);
     let mut color = if dir.y >= 0.0 {
         let t = up.powf(0.42);
-        mix3(horizon, zenith, t)
+        mix3(frame.horizon, frame.zenith, t)
     } else {
-        let ground = [horizon[0] * 0.24, horizon[1] * 0.25, horizon[2] * 0.28];
+        let ground = [
+            frame.horizon[0] * 0.24,
+            frame.horizon[1] * 0.25,
+            frame.horizon[2] * 0.28,
+        ];
         let t = (-dir.y).clamp(0.0, 1.0).powf(0.45);
-        mix3(horizon, ground, t)
+        mix3(frame.horizon, ground, t)
     };
 
     // Horizontal alignment with the sun's azimuth: 0 away, 1 toward.
     let flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
-    let sun_flat = Vec3::new(params.sun_dir.x, 0.0, params.sun_dir.z).normalize_or_zero();
-    let toward_sun = (flat.dot(sun_flat) * 0.5 + 0.5).clamp(0.0, 1.0);
-    let horizon_band = (1.0 - up).powf(6.0);
+    let toward_sun = (flat.dot(frame.sun_flat) * 0.5 + 0.5).clamp(0.0, 1.0);
+    let band = 1.0 - up;
+    let band2 = band * band;
+    let horizon_band = band2 * band2 * band2;
 
     // Warm haze hugging the horizon on the sun's side, strongest at twilight.
-    let haze = horizon_band * (0.2 + 0.8 * toward_sun.powi(2)) * (0.06 + 0.34 * params.twilight);
+    let haze =
+        horizon_band * (0.2 + 0.8 * toward_sun * toward_sun) * (0.06 + 0.34 * params.twilight);
     color = add3(
         color,
         mix3([0.55, 0.62, 0.78], [1.0, 0.55, 0.28], params.twilight),
@@ -662,13 +797,17 @@ pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
     let belt = horizon_band * (1.0 - toward_sun) * params.twilight * 0.22;
     color = add3(color, [0.62, 0.33, 0.52], belt);
 
-    // Sun halo, glow and disc.
+    // Sun halo, glow and disc. Integer powers use multiplications instead of
+    // `powf` because this runs for every cubemap texel.
     let sun_amount = dir.dot(params.sun_dir).max(0.0);
-    let sun_visibility = smoothstep(-0.08, 0.04, params.sun_dir.y);
-    if sun_visibility > 0.0 {
-        let halo = sun_amount.powf(5.0) * 0.1 * sun_visibility * (0.4 + 0.6 * params.twilight);
-        let glow = sun_amount.powf(28.0) * 0.45 * sun_visibility * (0.35 + 0.65 * params.day);
-        let disc = smoothstep(0.999, 0.9997, sun_amount) * 1.35 * sun_visibility;
+    if frame.sun_visibility > 0.0 {
+        let s2 = sun_amount * sun_amount;
+        let s4 = s2 * s2;
+        let halo = (s4 * sun_amount) * 0.1 * frame.sun_visibility * (0.4 + 0.6 * params.twilight);
+        let s8 = s4 * s4;
+        let s16 = s8 * s8;
+        let glow = (s16 * s8 * s4) * 0.45 * frame.sun_visibility * (0.35 + 0.65 * params.day);
+        let disc = smoothstep(0.999, 0.9997, sun_amount) * 1.35 * frame.sun_visibility;
         color = add3(color, [1.0, 0.55, 0.28], halo);
         color = add3(color, [1.0, 0.8, 0.52], glow);
         color = add3(color, [1.0, 0.97, 0.88], disc);
@@ -677,7 +816,11 @@ pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
     // Moon glow and disc at night, opposite the sun.
     if params.night > 0.0 {
         let moon_amount = dir.dot(-params.sun_dir).max(0.0);
-        let halo = moon_amount.powf(48.0) * 0.2 * params.night;
+        let m2 = moon_amount * moon_amount;
+        let m4 = m2 * m2;
+        let m8 = m4 * m4;
+        let m16 = m8 * m8;
+        let halo = (m16 * m16 * m16) * 0.2 * params.night;
         let disc = smoothstep(0.9992, 0.9997, moon_amount) * 0.9 * params.night;
         color = add3(color, [0.55, 0.66, 1.0], halo);
         color = add3(color, [0.86, 0.9, 1.0], disc);
@@ -688,18 +831,32 @@ pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
     }
 
     // Drifting clouds over everything (they also hide the sun/stars).
-    let clouds = cloud_coverage(dir, params);
-    if clouds > 0.0 {
-        let lit = cloud_light(dir, params);
-        let shade = 1.0 - clouds * 0.12;
-        let tint = cloud_tint(params, lit);
-        let tint = [tint[0] * shade, tint[1] * shade, tint[2] * shade];
-        color = mix3(color, tint, clouds * 0.95);
+    if dir.y > 0.03 {
+        let height = smoothstep(0.02, 0.2, dir.y);
+        if height > 0.0 {
+            let p = cloud_plane_with_wind(dir, 0.62, frame.wind);
+            if let Some(here) = cloud_fbm_at_least(p, 0.52) {
+                let clouds = smoothstep(0.52, 0.66, here) * height;
+                if clouds > 0.0 {
+                    let lit = cloud_lit_from(here, p + frame.sun_offset);
+                    let shade = 1.0 - clouds * 0.12;
+                    let tint = cloud_tint(params, lit);
+                    let tint = [tint[0] * shade, tint[1] * shade, tint[2] * shade];
+                    color = mix3(color, tint, clouds * 0.95);
+                }
+            }
+        }
     }
-    let cirrus = cirrus_coverage(dir, params);
-    if cirrus > 0.0 {
-        let tint = cloud_tint(params, 0.8);
-        color = mix3(color, tint, cirrus * (0.4 + 0.6 * params.day));
+    if dir.y > 0.05 {
+        let height = smoothstep(0.05, 0.28, dir.y);
+        if height > 0.0 {
+            let p = cloud_plane_with_wind(dir, 1.1, frame.wind) * Vec2::new(1.0, 2.6);
+            let n = cloud_fbm_smoothstep(p * 0.55, 0.55, 0.72);
+            if n > 0.0 {
+                let cirrus = n * height * 0.22;
+                color = mix3(color, frame.cirrus_tint, cirrus * (0.4 + 0.6 * params.day));
+            }
+        }
     }
 
     clamp3(color)
@@ -739,12 +896,13 @@ pub fn write_sky_pixels(data: &mut [u8], size: u32, params: &SkyParams) {
     if data.len() < expected {
         return;
     }
+    let frame = SkyFrame::new(params);
     for face in 0..6u32 {
         for y in 0..size {
             let v = (y as f32 + 0.5) / size as f32;
             for x in 0..size {
                 let u = (x as f32 + 0.5) / size as f32;
-                let color = sky_color(cubemap_direction(face, u, v), params);
+                let color = sky_color_with_frame(cubemap_direction(face, u, v), params, &frame);
                 let offset = (((face * size + y) * size + x) * 4) as usize;
                 let dither = dither_offset(x, y) / 255.0;
                 for channel in 0..3 {
@@ -815,12 +973,18 @@ struct SkyImage {
     last: Option<SkyParams>,
 }
 
+/// Sky and time-of-day parameters computed once per frame by `apply_lighting`
+/// and read by the other lighting systems without recomputing trig.
+#[derive(Resource, Debug, Default, Clone, Copy)]
+struct CurrentSky(SkyParams);
+
 pub struct LightingPlugin;
 
 impl Plugin for LightingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Lighting>()
             .init_resource::<GlobalAmbientLight>()
+            .init_resource::<CurrentSky>()
             .add_systems(
                 Startup,
                 (
@@ -837,8 +1001,9 @@ impl Plugin for LightingPlugin {
                 (
                     update_ambient_particles,
                     update_sun_flare,
-                    update_volumetric_fog_volume.after(apply_lighting),
+                    update_volumetric_fog_volume,
                 )
+                    .after(apply_lighting)
                     .in_set(GameSet::Lighting),
             );
     }
@@ -860,7 +1025,6 @@ fn setup_celestial_lights(mut commands: Commands) {
             ..default()
         },
         Transform::from_xyz(20.0, 50.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
-        VolumetricLight,
         CascadeShadowConfigBuilder {
             num_cascades: QualityPreset::Medium.shadow_cascades(),
             minimum_distance: 0.1,
@@ -904,29 +1068,82 @@ fn setup_volumetric_fog_volume(mut commands: Commands, lighting: Res<Lighting>) 
     ));
 }
 
+/// Whether the sun-scattered volumetric pass should run this frame.
+///
+/// The sun is the only volumetric light and its in-scattering is scaled by
+/// the fog density: at night (or with zero brightness) the full-screen pass
+/// would add nothing, so it is switched off entirely.
+fn volumetric_wanted(lighting: &Lighting, params: &SkyParams) -> bool {
+    lighting.quality.volumetric_enabled() && params.day > 0.001 && lighting.brightness > 0.0
+}
+
+/// Whether bloom should be on the camera this frame.
+///
+/// Bloom is a heavy multi-pass effect; it stays off on Android regardless of
+/// HDR support and off on Low quality everywhere.
+fn bloom_is_wanted(quality: QualityPreset, bloom: f32) -> bool {
+    quality.bloom_enabled() && bloom > 0.001 && post_effects_allowed()
+}
+
+/// Whether SSAO should be on the camera this frame (High-quality desktop
+/// only; it is skipped on Android with the other heavy post passes).
+fn ssao_is_wanted(quality: QualityPreset) -> bool {
+    post_effects_allowed() && quality.ssao_enabled()
+}
+
 /// Keep the fog cube centered on the player and tuned to the time of day and
 /// quality preset. Runs after `apply_lighting` so it sees the advanced clock.
+///
+/// Even while the volumetric pass is off at night the cube's density and
+/// color are kept in sync (density fades to zero); only presets that never
+/// render the pass skip the update entirely.
 fn update_volumetric_fog_volume(
     lighting: Res<Lighting>,
+    sky: Res<CurrentSky>,
     players: Query<&Transform, (With<Player>, Without<VolumetricFogVolume>)>,
     mut volumes: Query<(&mut Transform, &mut FogVolume), With<VolumetricFogVolume>>,
 ) {
+    if !lighting.quality.volumetric_enabled() {
+        return;
+    }
+    let params = sky.0;
     let Ok(player) = players.single() else {
         return;
     };
-    let params = sky_params(lighting.clock_time);
     let half = fog_volume_half_extent(lighting.quality);
     let density = fog_volume_density(params.day);
     let color = fog_volume_color(&params);
+    let scale = Vec3::splat(half * 2.0);
     for (mut transform, mut fog) in &mut volumes {
-        transform.translation = player.translation;
-        transform.rotation = Quat::IDENTITY;
-        transform.scale = Vec3::splat(half * 2.0);
+        if transform.translation != player.translation {
+            transform.translation = player.translation;
+        }
+        if transform.rotation != Quat::IDENTITY {
+            transform.rotation = Quat::IDENTITY;
+        }
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
         if fog.density_factor != density {
             fog.density_factor = density;
         }
         if fog.fog_color != color {
             fog.fog_color = color;
+        }
+        if fog.absorption != FOG_VOLUME_ABSORPTION {
+            fog.absorption = FOG_VOLUME_ABSORPTION;
+        }
+        if fog.scattering != FOG_VOLUME_SCATTERING {
+            fog.scattering = FOG_VOLUME_SCATTERING;
+        }
+        if fog.scattering_asymmetry != FOG_VOLUME_ASYMMETRY {
+            fog.scattering_asymmetry = FOG_VOLUME_ASYMMETRY;
+        }
+        if fog.light_intensity != FOG_VOLUME_LIGHT_INTENSITY {
+            fog.light_intensity = FOG_VOLUME_LIGHT_INTENSITY;
+        }
+        if fog.light_tint != Color::WHITE {
+            fog.light_tint = Color::WHITE;
         }
     }
 }
@@ -951,9 +1168,11 @@ type SunQuery<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         &'static mut DirectionalLight,
         &'static mut Transform,
         &'static mut CascadeShadowConfig,
+        Has<VolumetricLight>,
     ),
     (With<Sun>, Without<Moon>, Without<MainCamera>),
 >;
@@ -977,7 +1196,6 @@ type LightingCameraQuery<'w, 's> = Query<
         Option<&'static mut Vignette>,
         Option<&'static mut Fxaa>,
         Option<&'static mut ScreenSpaceAmbientOcclusion>,
-        Has<Hdr>,
         Option<&'static mut VolumetricFog>,
     ),
     (With<MainCamera>, Without<Sun>, Without<Moon>),
@@ -990,6 +1208,7 @@ fn apply_lighting(
     virtual_time: Res<Time<Virtual>>,
     real_time: Res<Time<Real>>,
     mut lighting: ResMut<Lighting>,
+    mut current_sky: ResMut<CurrentSky>,
     mut images: ResMut<Assets<Image>>,
     mut sky_image: ResMut<SkyImage>,
     mut shadow_map: ResMut<DirectionalLightShadowMap>,
@@ -1009,8 +1228,12 @@ fn apply_lighting(
     }
 
     let params = sky_params(lighting.clock_time);
+    if current_sky.0 != params {
+        current_sky.0 = params;
+    }
     let brightness = lighting.brightness.max(0.0);
     let quality = lighting.quality;
+    let volumetric_wanted = volumetric_wanted(&lighting, &params);
 
     // Quality changes are rare; apply the expensive resource changes once.
     let quality_changed = *last_quality != Some(quality);
@@ -1022,14 +1245,29 @@ fn apply_lighting(
         }
     }
 
-    // Sun.
-    if let Ok((mut light, mut transform, mut cascade)) = sun_query.single_mut() {
-        light.illuminance = SUN_MAX_ILLUMINANCE * params.day * brightness;
+    // Sun. Every component write is guarded so paused frames and unchanged
+    // settings do not mark lights, transforms and cascades as changed.
+    if let Ok((entity, mut light, mut transform, mut cascade, has_volumetric)) =
+        sun_query.single_mut()
+    {
+        let illuminance = SUN_MAX_ILLUMINANCE * params.day * brightness;
+        if light.illuminance != illuminance {
+            light.illuminance = illuminance;
+        }
         let [r, g, b] = sun_color(params.twilight);
-        light.color = Color::srgb(r, g, b);
-        light.shadow_maps_enabled = params.day > 0.01;
+        let color = Color::srgb(r, g, b);
+        if light.color != color {
+            light.color = color;
+        }
+        let shadows = params.day > 0.01;
+        if light.shadow_maps_enabled != shadows {
+            light.shadow_maps_enabled = shadows;
+        }
         let dir = params.sun_dir.normalize_or_zero();
-        *transform = Transform::from_translation(dir * 50.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let desired = Transform::from_translation(dir * 50.0).looking_at(Vec3::ZERO, Vec3::Y);
+        if *transform != desired {
+            *transform = desired;
+        }
         if quality_changed {
             *cascade = CascadeShadowConfigBuilder {
                 num_cascades: quality.shadow_cascades(),
@@ -1040,21 +1278,42 @@ fn apply_lighting(
             }
             .build();
         }
+        if has_volumetric != volumetric_wanted {
+            if volumetric_wanted {
+                commands.entity(entity).insert(VolumetricLight);
+            } else {
+                commands.entity(entity).remove::<VolumetricLight>();
+            }
+        }
     }
 
     // Moon: opposite the sun, visible at night, no shadows.
     if let Ok((mut light, mut transform)) = moon_query.single_mut() {
-        light.illuminance = MOON_MAX_ILLUMINANCE * params.night * brightness;
-        light.shadow_maps_enabled = false;
+        let illuminance = MOON_MAX_ILLUMINANCE * params.night * brightness;
+        if light.illuminance != illuminance {
+            light.illuminance = illuminance;
+        }
+        if light.shadow_maps_enabled {
+            light.shadow_maps_enabled = false;
+        }
         let moon_dir = (-params.sun_dir).normalize_or_zero();
-        *transform = Transform::from_translation(moon_dir * 50.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let desired = Transform::from_translation(moon_dir * 50.0).looking_at(Vec3::ZERO, Vec3::Y);
+        if *transform != desired {
+            *transform = desired;
+        }
     }
 
     // Ambient light.
     let [ar, ag, ab] = ambient_color(params.day, params.twilight);
-    ambient.color = Color::srgb(ar, ag, ab);
-    ambient.brightness =
+    let ambient_col = Color::srgb(ar, ag, ab);
+    if ambient.color != ambient_col {
+        ambient.color = ambient_col;
+    }
+    let ambient_brightness =
         BASE_AMBIENT_BRIGHTNESS * (0.2 + 0.8 * params.day) * lighting.ambient.max(0.0) * brightness;
+    if ambient.brightness != ambient_brightness {
+        ambient.brightness = ambient_brightness;
+    }
 
     // Procedural sky cubemap. Rebuild immediately when the sky resolution
     // changes, otherwise refresh on a timer while the time of day moves.
@@ -1079,7 +1338,9 @@ fn apply_lighting(
 
     let horizon = horizon_color(&params);
     let fog_color = Color::srgb(horizon[0], horizon[1], horizon[2]);
-    clear_color.0 = fog_color;
+    if clear_color.0 != fog_color {
+        clear_color.0 = fog_color;
+    }
 
     // Camera-bound atmosphere: skybox, fog, bloom, MSAA, tone mapping.
     if let Ok((
@@ -1093,26 +1354,37 @@ fn apply_lighting(
         vignette,
         fxaa,
         ssao,
-        has_hdr,
         volumetric_fog,
     )) = camera_query.single_mut()
     {
         if skybox.image.as_ref() != Some(&sky_image.handle) {
             skybox.image = Some(sky_image.handle.clone());
         }
-        skybox.brightness = SKYBOX_BASE_BRIGHTNESS * (0.1 + 0.9 * params.day) * brightness;
-        skybox.rotation = Quat::IDENTITY;
+        let skybox_brightness = SKYBOX_BASE_BRIGHTNESS * (0.1 + 0.9 * params.day) * brightness;
+        if skybox.brightness != skybox_brightness {
+            skybox.brightness = skybox_brightness;
+        }
+        if skybox.rotation != Quat::IDENTITY {
+            skybox.rotation = Quat::IDENTITY;
+        }
 
-        fog.color = fog_color;
-        fog.falloff = FogFalloff::ExponentialSquared {
-            density: fog_density(lighting.fog),
-        };
+        if fog.color != fog_color {
+            fog.color = fog_color;
+        }
+        let desired_density = fog_density(lighting.fog);
+        let falloff_matches = matches!(
+            fog.falloff,
+            FogFalloff::ExponentialSquared { density } if density == desired_density
+        );
+        if !falloff_matches {
+            fog.falloff = FogFalloff::ExponentialSquared {
+                density: desired_density,
+            };
+        }
 
-        // Bloom needs an HDR view; Android gets one only when the GLES
-        // device can render to a half-float target (decided at runtime).
-        let bloom_wanted = quality.bloom_enabled()
-            && lighting.bloom > 0.001
-            && (post_effects_allowed() || has_hdr);
+        // Bloom is a heavy multi-pass effect; it stays off on Android
+        // regardless of HDR support, and off on Low quality everywhere.
+        let bloom_wanted = bloom_is_wanted(quality, lighting.bloom);
         let desired_intensity =
             (lighting.bloom * BLOOM_MAX_INTENSITY).clamp(0.0, BLOOM_MAX_INTENSITY);
         match bloom {
@@ -1141,14 +1413,33 @@ fn apply_lighting(
         }
 
         // Volumetric fog / light shafts: no environment map, so ambient
-        // contribution is zero; steps follow the quality preset.
-        if let Some(mut fog) = volumetric_fog {
-            let steps = quality.volumetric_steps();
-            if fog.step_count != steps {
-                fog.step_count = steps;
+        // contribution is zero; steps follow the quality preset. The camera
+        // and sun components are removed whenever the pass is disabled
+        // (Android Low/Medium, night, zero brightness) so no full-screen
+        // raymarch is recorded.
+        match volumetric_fog {
+            Some(mut active) => {
+                if volumetric_wanted {
+                    let steps = quality.volumetric_steps();
+                    if active.step_count != steps {
+                        active.step_count = steps;
+                    }
+                    if active.ambient_intensity != 0.0 {
+                        active.ambient_intensity = 0.0;
+                    }
+                } else {
+                    commands.entity(entity).remove::<VolumetricFog>();
+                }
             }
-            if fog.ambient_intensity != 0.0 {
-                fog.ambient_intensity = 0.0;
+            None => {
+                if volumetric_wanted {
+                    commands.entity(entity).insert(VolumetricFog {
+                        ambient_intensity: 0.0,
+                        jitter: 0.5,
+                        step_count: quality.volumetric_steps(),
+                        ..default()
+                    });
+                }
             }
         }
 
@@ -1193,7 +1484,7 @@ fn apply_lighting(
             }
         }
 
-        // Vignette post effect (quality-gated, off on Android).
+        // Vignette post effect (quality-gated: Medium/High on every platform).
         let vignette_wanted = quality.vignette_enabled() && lighting.vignette > 0.001;
         match vignette {
             Some(mut active_vignette) => {
@@ -1215,8 +1506,8 @@ fn apply_lighting(
             }
         }
 
-        // FXAA smoothing where MSAA is off, SSAO on High only; both off on
-        // Android together with the other heavy post passes.
+        // FXAA smoothing where MSAA is off; SSAO only on High where allowed
+        // (disabled on Android together with bloom).
         let fxaa_wanted = quality.fxaa_enabled();
         match fxaa {
             Some(_) => {
@@ -1230,7 +1521,7 @@ fn apply_lighting(
                 }
             }
         }
-        let ssao_wanted = post_effects_allowed() && quality.ssao_enabled();
+        let ssao_wanted = ssao_is_wanted(quality);
         match ssao {
             Some(_) => {
                 if !ssao_wanted {
@@ -1321,30 +1612,62 @@ fn setup_ambient_particles(
     }
 }
 
+/// Quantized material state so the shared particle material asset is only
+/// touched a few times per second instead of every frame.
+type ParticleVisualState = Option<(u64, f32, f32)>;
+
 #[allow(clippy::too_many_arguments)]
 fn update_ambient_particles(
     time: Res<Time<Virtual>>,
     lighting: Res<Lighting>,
+    sky: Res<CurrentSky>,
     material: Res<AmbientParticleMaterial>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     players: Query<&Transform, With<Player>>,
     mut particles: Query<(&mut Transform, &AmbientParticle, &mut Visibility), Without<Player>>,
+    mut visual_state: Local<ParticleVisualState>,
 ) {
-    let params = sky_params(lighting.clock_time);
-    let pulse = 0.75 + 0.25 * (time.elapsed_secs() * 2.0).sin();
-    if let Some(mut material) = materials.get_mut(&material.handle) {
-        // Warm dust by day, green-yellow fireflies at night. Intensity is
-        // baked into the linear emissive color, which the camera exposure
-        // then scales down; the scale below keeps the motes visible.
-        let mixed = mix3([1.0, 0.9, 0.7], [0.55, 1.0, 0.45], params.night);
-        let intensity =
-            (0.25 + 0.6 * params.day + 1.4 * params.night) * pulse * PARTICLE_EMISSIVE_SCALE;
-        material.emissive = LinearRgba::new(
-            mixed[0] * intensity,
-            mixed[1] * intensity,
-            mixed[2] * intensity,
-            1.0,
-        );
+    let hidden = matches!(lighting.quality, QualityPreset::Low);
+    if hidden {
+        for (_, _, mut visibility) in &mut particles {
+            if *visibility != Visibility::Hidden {
+                *visibility = Visibility::Hidden;
+            }
+        }
+        return;
+    }
+
+    let params = sky.0;
+    // Animate the shared emissive material at ~15 Hz (and immediately when
+    // day/night factors move while paused) rather than mutating the asset
+    // every frame, which would re-extract/re-upload it continuously.
+    let tick = (time.elapsed_secs() * 15.0) as u64;
+    let state_changed = match *visual_state {
+        None => true,
+        Some((last_tick, last_day, last_night)) => {
+            last_tick != tick
+                || (last_day - params.day).abs() > 1e-4
+                || (last_night - params.night).abs() > 1e-4
+        }
+    };
+    if state_changed {
+        let anim_time = tick as f32 / 15.0;
+        let pulse = 0.75 + 0.25 * (anim_time * 2.0).sin();
+        if let Some(mut material) = materials.get_mut(&material.handle) {
+            // Warm dust by day, green-yellow fireflies at night. Intensity is
+            // baked into the linear emissive color, which the camera exposure
+            // then scales down; the scale below keeps the motes visible.
+            let mixed = mix3([1.0, 0.9, 0.7], [0.55, 1.0, 0.45], params.night);
+            let intensity =
+                (0.25 + 0.6 * params.day + 1.4 * params.night) * pulse * PARTICLE_EMISSIVE_SCALE;
+            material.emissive = LinearRgba::new(
+                mixed[0] * intensity,
+                mixed[1] * intensity,
+                mixed[2] * intensity,
+                1.0,
+            );
+        }
+        *visual_state = Some((tick, params.day, params.night));
     }
 
     let center = players
@@ -1352,16 +1675,14 @@ fn update_ambient_particles(
         .map(|transform| transform.translation)
         .unwrap_or_default();
     let dt = time.delta_secs();
-    let hidden = matches!(lighting.quality, QualityPreset::Low);
+    let elapsed = time.elapsed_secs();
     for (mut transform, particle, mut visibility) in &mut particles {
-        if hidden {
-            *visibility = Visibility::Hidden;
-            continue;
+        if *visibility != Visibility::Visible {
+            *visibility = Visibility::Visible;
         }
-        *visibility = Visibility::Visible;
         transform.translation += particle.velocity * dt;
         // Bob gently around the drift path.
-        transform.translation.y += (time.elapsed_secs() * 0.9 + particle.seed).sin() * 0.0015;
+        transform.translation.y += (elapsed * 0.9 + particle.seed).sin() * 0.0015;
         for axis in [0, 1, 2] {
             let offset = transform.translation[axis] - center[axis];
             let limit = if axis == 1 {
@@ -1474,34 +1795,61 @@ fn sun_flare_visibility(
     smoothstep(0.55, 0.95, align) * smoothstep(-0.08, 0.04, sun_dir.y) * (0.3 + 0.7 * day)
 }
 
+#[derive(Default)]
+struct SunFlareState {
+    material_lit: bool,
+    last_intensity: f32,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_sun_flare(
     lighting: Res<Lighting>,
+    sky: Res<CurrentSky>,
     flare_material: Res<SunFlareMaterial>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     cameras: Query<&Transform, (With<MainCamera>, Without<SunFlare>)>,
     mut flares: Query<(&mut Transform, &mut Visibility), With<SunFlare>>,
+    mut state: Local<SunFlareState>,
 ) {
     let (Ok(camera_transform), Ok((mut transform, mut visibility))) =
         (cameras.single(), flares.single_mut())
     else {
         return;
     };
-    let params = sky_params(lighting.clock_time);
+    let params = sky.0;
     let forward = camera_transform.rotation * Vec3::NEG_Z;
     let visibility_strength =
         sun_flare_visibility(forward, params.sun_dir, params.day, lighting.quality);
     let camera_pos = camera_transform.translation;
-    *transform = Transform::from_translation(camera_pos + params.sun_dir * 70.0)
-        .looking_at(camera_pos, Vec3::Y);
-    *visibility = if visibility_strength > 0.01 {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    };
-    if let Some(mut material) = materials.get_mut(&flare_material.handle) {
+    if visibility_strength > 0.01 {
+        let desired = Transform::from_translation(camera_pos + params.sun_dir * 70.0)
+            .looking_at(camera_pos, Vec3::Y);
+        if *transform != desired {
+            *transform = desired;
+        }
+        if *visibility != Visibility::Visible {
+            *visibility = Visibility::Visible;
+        }
         let intensity = 2.2 * visibility_strength * lighting.brightness.max(0.0);
-        material.emissive = LinearRgba::new(intensity, intensity * 0.82, intensity * 0.55, 1.0);
+        if !state.material_lit || (intensity - state.last_intensity).abs() > 0.002 {
+            if let Some(mut material) = materials.get_mut(&flare_material.handle) {
+                material.emissive =
+                    LinearRgba::new(intensity, intensity * 0.82, intensity * 0.55, 1.0);
+            }
+            state.material_lit = true;
+            state.last_intensity = intensity;
+        }
+    } else {
+        if *visibility != Visibility::Hidden {
+            *visibility = Visibility::Hidden;
+        }
+        if state.material_lit {
+            if let Some(mut material) = materials.get_mut(&flare_material.handle) {
+                material.emissive = LinearRgba::new(0.0, 0.0, 0.0, 1.0);
+            }
+            state.material_lit = false;
+            state.last_intensity = 0.0;
+        }
     }
 }
 
@@ -1574,7 +1922,10 @@ mod tests {
         assert!(high.bloom_enabled());
         assert_eq!(low.msaa().samples(), 1);
         assert_eq!(medium.msaa().samples(), 1);
-        assert_eq!(high.msaa().samples(), 4);
+        assert_eq!(
+            high.msaa().samples(),
+            if cfg!(target_os = "android") { 1 } else { 4 }
+        );
         assert!(low.sky_face_size() < high.sky_face_size());
         assert!(low.sky_refresh_interval() > high.sky_refresh_interval());
         for preset in QualityPreset::ALL {
@@ -1595,10 +1946,29 @@ mod tests {
                  exceeds shadow distance {}",
                 preset.shadow_distance()
             );
-            assert!(preset.volumetric_steps() >= 4);
+            if preset.volumetric_enabled() {
+                assert!(preset.volumetric_steps() >= 4);
+            } else {
+                assert_eq!(preset.volumetric_steps(), 0);
+            }
         }
-        assert!(QualityPreset::Low.volumetric_steps() < QualityPreset::Medium.volumetric_steps());
-        assert!(QualityPreset::Medium.volumetric_steps() < QualityPreset::High.volumetric_steps());
+        assert!(QualityPreset::High.volumetric_enabled());
+        #[cfg(target_os = "android")]
+        {
+            assert!(!QualityPreset::Low.volumetric_enabled());
+            assert!(!QualityPreset::Medium.volumetric_enabled());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            assert!(QualityPreset::Low.volumetric_enabled());
+            assert!(QualityPreset::Medium.volumetric_enabled());
+            assert!(
+                QualityPreset::Low.volumetric_steps() < QualityPreset::Medium.volumetric_steps()
+            );
+            assert!(
+                QualityPreset::Medium.volumetric_steps() < QualityPreset::High.volumetric_steps()
+            );
+        }
     }
 
     #[test]
@@ -1607,15 +1977,76 @@ mod tests {
         let midnight = sky_params(0.0);
         let day_density = fog_volume_density(noon.day);
         let night_density = fog_volume_density(midnight.day);
-        assert!(day_density > night_density * 2.0);
+        // Night has no volumetric light, so fog density fades to zero instead
+        // of dimming the background.
+        assert_eq!(night_density, 0.0);
+        assert!((day_density - FOG_VOLUME_DENSITY).abs() < 1e-5);
         assert!(day_density <= FOG_VOLUME_DENSITY * 1.0001);
-        assert!(night_density >= FOG_VOLUME_DENSITY * 0.249);
+        assert!(fog_volume_density(0.5) > 0.0 && fog_volume_density(0.5) < day_density);
+        assert_eq!(fog_volume_density(2.0), FOG_VOLUME_DENSITY);
+        assert_eq!(fog_volume_density(-1.0), 0.0);
+
+        // Noon extinction stays light: even a ray crossing the whole High
+        // fog cube, or starting at the maximum camera orbit offset, keeps
+        // over 90% of the background light, while scattering (with the light
+        // gain) still produces shafts.
+        let high_side = fog_volume_half_extent(QualityPreset::High) * 2.0;
+        let transmittance = fog_volume_transmittance(high_side, noon.day);
+        assert!(
+            transmittance > 0.9,
+            "volumetric fog darkens too much: transmittance {transmittance}"
+        );
+        assert!(transmittance < 1.0);
+        let worst_ray = fog_volume_half_extent(QualityPreset::High) * 3.0_f32.sqrt()
+            + crate::constants::studs(crate::camera::MAX_DISTANCE_STUDS);
+        let worst_transmittance = fog_volume_transmittance(worst_ray, noon.day);
+        assert!(
+            worst_transmittance > 0.9,
+            "worst-case volumetric fog ray (> {worst_ray} m) darkens too much: \
+             transmittance {worst_transmittance}"
+        );
+        let medium_side = fog_volume_half_extent(QualityPreset::Medium) * 2.0;
+        assert!(fog_volume_transmittance(medium_side, noon.day) > transmittance);
+        assert_eq!(fog_volume_transmittance(1000.0, midnight.day), 1.0);
+        const {
+            assert!(FOG_VOLUME_ABSORPTION < FOG_VOLUME_SCATTERING * 0.1);
+        }
+        let in_scatter_per_meter =
+            FOG_VOLUME_DENSITY * FOG_VOLUME_SCATTERING * FOG_VOLUME_LIGHT_INTENSITY;
+        assert!(
+            (0.005..0.006).contains(&in_scatter_per_meter),
+            "in-scattering coefficient drifted: {in_scatter_per_meter}"
+        );
 
         let noon_linear = fog_volume_color(&noon).to_linear();
         let night_linear = fog_volume_color(&midnight).to_linear();
         let noon_luma = noon_linear.red + noon_linear.green + noon_linear.blue;
         let night_luma = night_linear.red + night_linear.green + night_linear.blue;
         assert!(noon_luma > night_luma * 3.0);
+    }
+
+    #[test]
+    fn volumetric_pass_runs_only_in_daylight_when_enabled() {
+        let mut lighting = Lighting::default();
+        let noon = sky_params(12.0);
+        let midnight = sky_params(0.0);
+
+        lighting.quality = QualityPreset::High;
+        assert!(volumetric_wanted(&lighting, &noon));
+        assert!(!volumetric_wanted(&lighting, &midnight));
+        assert!(!volumetric_wanted(&lighting, &sky_params(5.0)));
+
+        lighting.brightness = 0.0;
+        assert!(!volumetric_wanted(&lighting, &noon));
+
+        lighting.brightness = 1.0;
+        #[cfg(target_os = "android")]
+        {
+            lighting.quality = QualityPreset::Low;
+            assert!(!volumetric_wanted(&lighting, &noon));
+            lighting.quality = QualityPreset::Medium;
+            assert!(!volumetric_wanted(&lighting, &noon));
+        }
     }
 
     #[test]
@@ -1626,8 +2057,52 @@ mod tests {
             QualityPreset::High,
         );
         assert!(!low.vignette_enabled() && medium.vignette_enabled() && high.vignette_enabled());
-        assert!(!low.fxaa_enabled() && medium.fxaa_enabled() && !high.fxaa_enabled());
+        assert!(!low.fxaa_enabled() && medium.fxaa_enabled());
+        assert_eq!(high.fxaa_enabled(), cfg!(target_os = "android"));
         assert!(!low.ssao_enabled() && !medium.ssao_enabled() && high.ssao_enabled());
+        assert_eq!(post_effects_allowed(), !cfg!(target_os = "android"));
+        assert!(!bloom_is_wanted(low, 1.0));
+        assert!(!bloom_is_wanted(medium, 0.0));
+        assert!(!ssao_is_wanted(low) && !ssao_is_wanted(medium));
+        if post_effects_allowed() {
+            assert!(bloom_is_wanted(medium, 0.15));
+            assert!(bloom_is_wanted(high, 0.15));
+            assert!(ssao_is_wanted(high));
+        } else {
+            assert!(!bloom_is_wanted(medium, 1.0));
+            assert!(!bloom_is_wanted(high, 1.0));
+            assert!(!ssao_is_wanted(high));
+        }
+    }
+
+    #[test]
+    fn sky_refresh_interval_trades_cpu_for_quality() {
+        let (low, medium, high) = (
+            QualityPreset::Low,
+            QualityPreset::Medium,
+            QualityPreset::High,
+        );
+        assert!(low.sky_refresh_interval() > medium.sky_refresh_interval());
+        assert!(medium.sky_refresh_interval() > high.sky_refresh_interval());
+        assert!(high.sky_refresh_interval() > 0.0);
+        #[cfg(target_os = "android")]
+        {
+            assert_eq!(low.sky_refresh_interval(), 1.5);
+            assert_eq!(medium.sky_refresh_interval(), 0.8);
+            assert_eq!(high.sky_refresh_interval(), 0.5);
+            assert_eq!(low.volumetric_steps(), 0);
+            assert_eq!(medium.volumetric_steps(), 0);
+            assert_eq!(high.volumetric_steps(), 8);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            assert_eq!(low.sky_refresh_interval(), 0.5);
+            assert_eq!(medium.sky_refresh_interval(), 0.3);
+            assert_eq!(high.sky_refresh_interval(), 0.2);
+            assert_eq!(low.volumetric_steps(), 8);
+            assert_eq!(medium.volumetric_steps(), 16);
+            assert_eq!(high.volumetric_steps(), 28);
+        }
     }
 
     #[test]
@@ -1756,6 +2231,187 @@ mod tests {
         assert_eq!(cirrus_coverage(Vec3::NEG_Y, &params), 0.0);
         assert!((0.0..=1.0).contains(&cirrus_coverage(dir, &params)));
         assert!((0.0..=1.0).contains(&cloud_light(dir, &params)));
+    }
+
+    /// Pre-v30 sky color computed with the full five-octave FBM at every
+    /// sample and `powf` exponents, used to prove optimizations are exact.
+    fn reference_sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
+        let dir = direction.normalize_or_zero();
+        let (zenith, horizon) = sky_palette(params);
+        let up = dir.y.clamp(0.0, 1.0);
+        let mut color = if dir.y >= 0.0 {
+            let t = up.powf(0.42);
+            mix3(horizon, zenith, t)
+        } else {
+            let ground = [horizon[0] * 0.24, horizon[1] * 0.25, horizon[2] * 0.28];
+            let t = (-dir.y).clamp(0.0, 1.0).powf(0.45);
+            mix3(horizon, ground, t)
+        };
+
+        let flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
+        let sun_flat = Vec3::new(params.sun_dir.x, 0.0, params.sun_dir.z).normalize_or_zero();
+        let toward_sun = (flat.dot(sun_flat) * 0.5 + 0.5).clamp(0.0, 1.0);
+        let horizon_band = (1.0 - up).powf(6.0);
+        let haze =
+            horizon_band * (0.2 + 0.8 * toward_sun.powi(2)) * (0.06 + 0.34 * params.twilight);
+        color = add3(
+            color,
+            mix3([0.55, 0.62, 0.78], [1.0, 0.55, 0.28], params.twilight),
+            haze,
+        );
+        let belt = horizon_band * (1.0 - toward_sun) * params.twilight * 0.22;
+        color = add3(color, [0.62, 0.33, 0.52], belt);
+
+        let sun_amount = dir.dot(params.sun_dir).max(0.0);
+        let sun_visibility = smoothstep(-0.08, 0.04, params.sun_dir.y);
+        if sun_visibility > 0.0 {
+            let halo = sun_amount.powf(5.0) * 0.1 * sun_visibility * (0.4 + 0.6 * params.twilight);
+            let glow = sun_amount.powf(28.0) * 0.45 * sun_visibility * (0.35 + 0.65 * params.day);
+            let disc = smoothstep(0.999, 0.9997, sun_amount) * 1.35 * sun_visibility;
+            color = add3(color, [1.0, 0.55, 0.28], halo);
+            color = add3(color, [1.0, 0.8, 0.52], glow);
+            color = add3(color, [1.0, 0.97, 0.88], disc);
+        }
+
+        if params.night > 0.0 {
+            let moon_amount = dir.dot(-params.sun_dir).max(0.0);
+            let halo = moon_amount.powf(48.0) * 0.2 * params.night;
+            let disc = smoothstep(0.9992, 0.9997, moon_amount) * 0.9 * params.night;
+            color = add3(color, [0.55, 0.66, 1.0], halo);
+            color = add3(color, [0.86, 0.9, 1.0], disc);
+            let star = star_brightness(dir) * params.night * smoothstep(0.02, 0.22, dir.y);
+            color = add3(color, [0.95, 0.97, 1.0], star);
+        }
+
+        // Clouds with the full (non-early-exit) FBM at every step.
+        let clouds = if dir.y > 0.03 {
+            let p = cloud_plane(dir, 0.62, params);
+            smoothstep(0.52, 0.66, cloud_fbm(p)) * smoothstep(0.02, 0.2, dir.y)
+        } else {
+            0.0
+        };
+        if clouds > 0.0 {
+            let p = cloud_plane(dir, 0.62, params);
+            let sun_offset = Vec2::new(params.sun_dir.x, params.sun_dir.z) * 0.12;
+            let here = cloud_fbm(p);
+            let toward_sun = cloud_fbm(p + sun_offset);
+            let lit = smoothstep(-0.02, 0.06, here - toward_sun);
+            let shade = 1.0 - clouds * 0.12;
+            let tint = cloud_tint(params, lit);
+            let tint = [tint[0] * shade, tint[1] * shade, tint[2] * shade];
+            color = mix3(color, tint, clouds * 0.95);
+        }
+        if dir.y > 0.05 {
+            let p = cloud_plane(dir, 1.1, params) * Vec2::new(1.0, 2.6);
+            let n = cloud_fbm(p * 0.55);
+            let cirrus = smoothstep(0.55, 0.72, n) * smoothstep(0.05, 0.28, dir.y) * 0.22;
+            if cirrus > 0.0 {
+                let tint = cloud_tint(params, 0.8);
+                color = mix3(color, tint, cirrus * (0.4 + 0.6 * params.day));
+            }
+        }
+
+        clamp3(color)
+    }
+
+    #[test]
+    fn optimized_sky_matches_reference_fbm() {
+        let mut clouded = 0usize;
+        for clock in [0.0, 5.0, 6.0, 12.0, 17.5, 18.5, 22.0] {
+            let params = sky_params(clock);
+            let frame = SkyFrame::new(&params);
+            let mut directions = vec![Vec3::Y, Vec3::NEG_Y, params.sun_dir, -params.sun_dir];
+            for yi in 0..9 {
+                let y = -0.35 + yi as f32 * 0.16;
+                for xi in 0..12 {
+                    let angle = xi as f32 / 12.0 * std::f32::consts::TAU;
+                    directions
+                        .push(Vec3::new(angle.cos() * 0.85, y, angle.sin() * 0.85).normalize());
+                }
+            }
+            for dir in directions {
+                let expected = reference_sky_color(dir, &params);
+                let actual = sky_color_with_frame(dir, &params, &frame);
+                for channel in 0..3 {
+                    assert!(
+                        (actual[channel] - expected[channel]).abs() < 2e-4,
+                        "sky mismatch at clock {clock}, dir {dir:?}, channel {channel}: \
+                         actual {actual:?} expected {expected:?}"
+                    );
+                }
+                if cloud_coverage(dir, &params) > 0.0 {
+                    clouded += 1;
+                }
+            }
+        }
+        assert!(clouded > 0, "reference test never sampled a cloud");
+    }
+
+    #[test]
+    fn cloud_early_exits_match_full_fbm() {
+        let mut saw_some = false;
+        let mut saw_none = false;
+        let mut saw_cloud = false;
+        let mut saw_cirrus = false;
+        for clock in [0.0, 6.0, 12.0, 17.5, 22.0] {
+            let params = sky_params(clock);
+            let wind = cloud_wind(&params);
+            let sun_offset = Vec2::new(params.sun_dir.x, params.sun_dir.z) * 0.12;
+            for yi in 0..8 {
+                let y = 0.25 + yi as f32 * 0.09;
+                for xi in 0..12 {
+                    let x = ((xi % 6) as f32 - 2.5) * 0.55;
+                    let z = ((xi * 5) % 7) as f32 * 0.4 - 1.2;
+                    let dir = Vec3::new(x, y, z).normalize();
+
+                    let p = cloud_plane_with_wind(dir, 0.62, wind);
+                    let here = cloud_fbm(p);
+                    match cloud_fbm_at_least(p, 0.52) {
+                        Some(fast) => {
+                            assert_eq!(fast, here);
+                            saw_some = true;
+                        }
+                        None => {
+                            assert!(here <= 0.52);
+                            saw_none = true;
+                        }
+                    }
+
+                    let cirrus_point =
+                        cloud_plane_with_wind(dir, 1.1, wind) * Vec2::new(1.0, 2.6) * 0.55;
+                    let cirrus_fast = cloud_fbm_smoothstep(cirrus_point, 0.55, 0.72);
+                    let cirrus_full = smoothstep(0.55, 0.72, cloud_fbm(cirrus_point));
+                    assert!((cirrus_fast - cirrus_full).abs() < 1e-6);
+                    if cirrus_fast > 0.0 {
+                        saw_cirrus = true;
+                    }
+
+                    let lit_fast = cloud_lit_from(here, p + sun_offset);
+                    let lit_full = smoothstep(-0.02, 0.06, here - cloud_fbm(p + sun_offset));
+                    assert!((lit_fast - lit_full).abs() < 1e-6);
+
+                    // The public helpers agree with the raw formulas.
+                    let coverage_ref = smoothstep(0.52, 0.66, here) * smoothstep(0.02, 0.2, dir.y);
+                    assert!((cloud_coverage(dir, &params) - coverage_ref).abs() < 1e-6);
+                    if coverage_ref > 0.0 {
+                        saw_cloud = true;
+                    }
+                    assert!((cloud_light(dir, &params) - lit_full).abs() < 1e-6);
+                    let cirrus_ref = smoothstep(0.55, 0.72, cloud_fbm(cirrus_point))
+                        * smoothstep(0.05, 0.28, dir.y)
+                        * 0.22;
+                    assert!((cirrus_coverage(dir, &params) - cirrus_ref).abs() < 1e-6);
+                }
+            }
+        }
+        assert!(
+            saw_some && saw_none,
+            "early-exit branches were not both hit"
+        );
+        assert!(
+            saw_cloud && saw_cirrus,
+            "cloud samples never reached tinting"
+        );
     }
 
     #[test]

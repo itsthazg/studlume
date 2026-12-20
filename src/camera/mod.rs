@@ -5,11 +5,7 @@
 //! right-mouse drag on desktop); distance is driven by
 //! [`PlayerInput::zoom_delta`] (pinch on mobile, mouse wheel on desktop).
 
-use bevy::{
-    light::{Skybox, VolumetricFog},
-    prelude::*,
-    time::Virtual,
-};
+use bevy::{light::Skybox, prelude::*, time::Virtual};
 
 use crate::{GameSet, constants::studs, input::PlayerInput, player::Player};
 
@@ -201,22 +197,20 @@ fn spawn_camera(mut commands: Commands) {
             Msaa::Off,
             Skybox::default(),
             DistanceFog::default(),
-            // Light shafts through the sun's shadow map; the lighting
-            // plugin tunes the step count from the quality preset.
-            VolumetricFog {
-                ambient_intensity: 0.0,
-                jitter: 0.5,
-                step_count: 16,
-                ..default()
-            },
+            // Volumetric light shafts are inserted/removed by the lighting
+            // plugin: only on presets where the pass runs, and only while the
+            // sun actually lights the fog (not at night or on Android
+            // Low/Medium).
             Projection::Perspective(PerspectiveProjection {
                 fov: CAMERA_FOV_DEGREES.to_radians(),
                 ..default()
             }),
             Transform::from_translation(position).looking_at(focus, Vec3::Y),
         ))
-        // HDR targets are required for bloom on desktop. Android stays on
-        // the LDR swapchain because several mobile GLES drivers mishandle
+        // HDR targets are required for bloom on desktop. Android starts on
+        // the LDR swapchain and `android_gles` inserts `Hdr` at runtime when
+        // the GLES driver can render to half-float targets (so tone mapping
+        // and color grading still run); several mobile drivers mishandle
         // half-float render passes.
         .insert_if(bevy::camera::Hdr, || !cfg!(target_os = "android"));
 }
