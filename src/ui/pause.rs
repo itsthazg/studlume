@@ -409,33 +409,45 @@ fn menu_header() -> impl Bundle {
     (
         Pickable::IGNORE,
         Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(2),
+            width: percent(100),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::FlexStart,
+            justify_content: JustifyContent::SpaceBetween,
             margin: UiRect::bottom(px(4)),
             ..default()
         },
         children![
             (
                 Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(8),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(2),
                     ..default()
                 },
                 children![
                     (
                         Node {
-                            width: px(9),
-                            height: px(9),
-                            border_radius: BorderRadius::MAX,
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: px(8),
                             ..default()
                         },
-                        BackgroundColor(COLOR_ACCENT),
+                        children![
+                            (
+                                Node {
+                                    width: px(9),
+                                    height: px(9),
+                                    border_radius: BorderRadius::MAX,
+                                    ..default()
+                                },
+                                BackgroundColor(COLOR_ACCENT),
+                            ),
+                            text_node("StudLume", 26.0, COLOR_TEXT),
+                        ],
                     ),
-                    text_node("StudLume", 24.0, COLOR_TEXT),
+                    text_node("Game Paused", 12.0, COLOR_TEXT_DIM),
                 ],
             ),
-            text_node("Game Paused", 12.0, COLOR_TEXT_DIM),
+            text_node(concat!("v", env!("CARGO_PKG_VERSION")), 10.0, COLOR_HINT),
         ],
     )
 }

@@ -33,8 +33,8 @@ pub const JUMP_MARGIN_FRACTION: f32 = 0.045;
 /// The jump button reacts slightly outside its visual circle.
 pub const JUMP_HIT_AREA_SCALE: f32 = 1.15;
 
-/// Fraction of the window height reserved for the top bar; touches that
-/// start there never steer or rotate the camera.
+/// Fraction of the window height reserved for the top bar on very tall
+/// windows; the HUD bar itself is a fixed logical height.
 pub const TOP_BAR_FRACTION: f32 = 0.085;
 /// Horizontal split: touches starting left of this fraction are movement,
 /// touches starting right of it are look/pinch.
@@ -76,7 +76,11 @@ impl TouchLayout {
 
         Self {
             window_size: Vec2::new(width, height),
-            top_bar_height: height * TOP_BAR_FRACTION,
+            // Match the actual HUD bar so taps on it never steer or look,
+            // but never reserve more than a quarter of a tiny window.
+            top_bar_height: crate::ui::TOP_BAR_HEIGHT
+                .max(height * TOP_BAR_FRACTION)
+                .min(height * 0.25),
             split_x: width * LEFT_ZONE_FRACTION,
             joystick_radius,
             joystick_idle_center: Vec2::new(

@@ -150,6 +150,12 @@ Important engineering decisions for `studlume`.
   between `Display::Flex` and `Display::None`, and the tab bar reuses
   `ButtonColors` + `ButtonSelected`. Settings splits into lighting and
   controls columns when the window is at least 640 logical px wide.
+- HUD v2 keeps the screen clear: floating rounded pills for the menu/title,
+  player count and clock instead of a full-width bar and a player-list
+  panel; three recent chat lines with a cyan accent edge; and one bottom
+  dock that groups the health bar with the hotbar. The touch layout reserves
+  exactly the HUD top bar height, and the touch-blocking rectangle now covers
+  the whole bottom dock.
 - Buttons get tactile feedback: `style_buttons` scales the node to 0.97 while
   pressed (the touch JUMP button scales to 0.94), on top of the color states.
   HUD panels carry a soft `BoxShadow`.
@@ -323,11 +329,20 @@ Important engineering decisions for `studlume`.
   native fatal-signal handlers likewise save and call the previous handlers
   with `SA_SIGINFO`/`SA_ONSTACK` and install once, so the system tombstone
   and Java runtime still receive the signal.
-- Sky quality: the procedural cubemap is generated at 24/48/96 px per face
+- Sky quality: the procedural cubemap is generated at 32/64/96 px per face
   (Low/Medium/High), quantized with a 4x4 Bayer dither so the smooth gradient
   does not band, and the palette carries a sun-side horizon haze plus a pink
-  anti-solar twilight belt. Fog uses `ExponentialSquared`, and color grading
-  warms twilight and cools night through `temperature`/`tint`.
+  anti-solar twilight belt. Drifting FBM clouds projected onto a cloud plane
+  add depth (white by day, warm at twilight, dim blue at night) and the star
+  field fades near the horizon. Fog uses `ExponentialSquared`, and color
+  grading warms twilight and cools night through `temperature`/`tint`.
+  The sun is warm and the sky ambient cool, giving lit faces and shadowed
+  faces different hues instead of a flat wash.
+- Vignette and FXAA are simple full-screen passes and now run on Android too
+  (FXAA at Medium, and at High where Android has no MSAA); bloom and SSAO
+  stay off there. The player gets a soft blob shadow projected from a long
+  downward `RayCaster`, so the avatar stays grounded on GLES where real-time
+  shadows are disabled.
 - Android GLES uses conservative rendering: the main camera stays on the LDR
   swapchain (no `Hdr` component, so the tonemapping/color-grading pass is
   skipped and bloom remains unavailable) and directional real-time shadow
@@ -391,7 +406,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 21`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 22`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

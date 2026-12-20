@@ -39,7 +39,11 @@ use bevy::{
 use crate::{GameSet, camera::MainCamera, player::Player};
 
 /// Sun illuminance at full daylight (lux), before `Lighting::brightness`.
-pub const SUN_MAX_ILLUMINANCE: f32 = 15_000.0;
+///
+/// Lower than the physical ~100k lux on purpose: the camera uses the engine's
+/// default EV100, and a physical sun there clips lit surfaces to white,
+/// flattening their color.
+pub const SUN_MAX_ILLUMINANCE: f32 = 6_000.0;
 /// Moon illuminance at full night (lux), before `Lighting::brightness`.
 pub const MOON_MAX_ILLUMINANCE: f32 = 900.0;
 /// Ambient light brightness at full daylight with `ambient = 1.0`.
@@ -58,9 +62,9 @@ pub const BLOOM_MAX_INTENSITY: f32 = 0.8;
 /// Punchy saturation applied through color grading (1.0 = neutral).
 pub const COLOR_SATURATION: f32 = 1.18;
 
-/// Heavy post effects (bloom, vignette, FXAA, SSAO) stay off on Android,
-/// where several of their passes crash on mobile GPU drivers; tone mapping
-/// and fog still apply there.
+/// Support gate for the heavy post effects (bloom and SSAO), which stay off
+/// on Android where their passes are unreliable on mobile GLES drivers.
+/// Vignette and FXAA are simple full-screen passes and run everywhere.
 pub fn post_effects_allowed() -> bool {
     !cfg!(target_os = "android")
 }
@@ -160,8 +164,8 @@ impl QualityPreset {
     /// Edge length of each cubemap sky face, in pixels.
     pub fn sky_face_size(self) -> u32 {
         match self {
-            QualityPreset::Low => 24,
-            QualityPreset::Medium => 48,
+            QualityPreset::Low => 32,
+            QualityPreset::Medium => 64,
             QualityPreset::High => 96,
         }
     }
@@ -173,7 +177,13 @@ impl QualityPreset {
 
     /// Whether FXAA smoothing is applied (only where MSAA is off).
     pub fn fxaa_enabled(self) -> bool {
-        matches!(self, QualityPreset::Medium)
+        match self {
+            QualityPreset::Low => false,
+            QualityPreset::Medium => true,
+            // Android High has no MSAA, so it still needs FXAA; desktop High
+            // relies on 4x MSAA instead.
+            QualityPreset::High => cfg!(target_os = "android"),
+        }
     }
 
     /// Whether screen-space ambient occlusion is applied (High only; it is
@@ -339,6 +349,8 @@ pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 /// Day/night factors derived from the clock; also used to build the sky.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkyParams {
+    /// Time of day in hours, used to drift the procedural clouds.
+    pub clock_time: f32,
     /// Direction toward the sun.
     pub sun_dir: Vec3,
     /// 0 at night, 1 in full daylight.
@@ -360,6 +372,7 @@ pub fn sky_params(clock_time: f32) -> SkyParams {
     let sun_dir = sun_direction(clock_time);
     let height = sun_dir.y;
     SkyParams {
+        clock_time: clock_time.rem_euclid(24.0),
         sun_dir,
         day: smoothstep(-0.12, 0.18, height),
         twilight: smoothstep(-0.22, 0.02, height) * (1.0 - smoothstep(0.04, 0.34, height)),
@@ -394,17 +407,18 @@ fn clamp3(a: [f32; 3]) -> [f32; 3] {
 /// Directional light color for the sun, shifting warm at twilight (sRGB).
 pub fn sun_color(twilight: f32) -> [f32; 3] {
     mix3(
-        [1.0, 0.96, 0.88],
-        [1.0, 0.62, 0.34],
+        [1.0, 0.93, 0.82],
+        [1.0, 0.52, 0.22],
         twilight.clamp(0.0, 1.0),
     )
 }
 
 /// Ambient light color (sRGB) for the current day/twilight factors.
 pub fn ambient_color(day: f32, twilight: f32) -> [f32; 3] {
-    let night = [0.2, 0.27, 0.52];
-    let daylight = [0.72, 0.82, 1.0];
-    let sunset = [0.9, 0.68, 0.58];
+    // Cool sky fill against the warm sun keeps shadowed faces readable.
+    let night = [0.14, 0.2, 0.42];
+    let daylight = [0.55, 0.68, 0.95];
+    let sunset = [0.92, 0.66, 0.55];
     let base = mix3(night, daylight, day.clamp(0.0, 1.0));
     mix3(base, sunset, twilight.clamp(0.0, 1.0) * 0.45)
 }
@@ -473,6 +487,67 @@ fn star_brightness(dir: Vec3) -> f32 {
     }
 }
 
+/// Smooth 2D value noise in `0..=1`.
+fn value_noise_2d(p: Vec2) -> f32 {
+    let i = p.floor();
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let h = |x: i32, y: i32| (hash_cell(x, y, 0) & 0xffff) as f32 / 65535.0;
+    let a = h(i.x as i32, i.y as i32);
+    let b = h(i.x as i32 + 1, i.y as i32);
+    let c = h(i.x as i32, i.y as i32 + 1);
+    let e = h(i.x as i32 + 1, i.y as i32 + 1);
+    let ab = a + (b - a) * u.x;
+    let ce = c + (e - c) * u.x;
+    ab + (ce - ab) * u.y
+}
+
+/// Fractal cloud noise (five octaves of value noise).
+fn cloud_fbm(p: Vec2) -> f32 {
+    let mut total = 0.0;
+    let mut amplitude = 0.5;
+    let mut frequency = 1.0;
+    for _ in 0..5 {
+        total += value_noise_2d(p * frequency) * amplitude;
+        frequency *= 2.03;
+        amplitude *= 0.5;
+    }
+    total
+}
+
+/// Soft cloud coverage (`0..=1`) for a direction, drifting with the clock.
+///
+/// The direction is projected onto a horizontal cloud plane; coverage fades
+/// out toward the horizon where the projection stretches.
+pub fn cloud_coverage(direction: Vec3, params: &SkyParams) -> f32 {
+    let dir = direction.normalize_or_zero();
+    if dir.y <= 0.03 {
+        return 0.0;
+    }
+    let scale = 0.62;
+    let clock = params.clock_time;
+    let p = Vec2::new(
+        dir.x / dir.y * scale + clock * 0.35,
+        dir.z / dir.y * scale + clock * 0.12,
+    );
+    smoothstep(0.47, 0.60, cloud_fbm(p)) * smoothstep(0.02, 0.2, dir.y)
+}
+
+/// Cloud color for the current time of day (white by day, warm at twilight,
+/// dim blue at night).
+pub fn cloud_tint(params: &SkyParams) -> [f32; 3] {
+    let base = mix3(
+        [0.12, 0.15, 0.26],
+        [0.96, 0.98, 1.0],
+        params.day.clamp(0.0, 1.0),
+    );
+    mix3(
+        base,
+        [1.0, 0.66, 0.42],
+        params.twilight.clamp(0.0, 1.0) * 0.8,
+    )
+}
+
 /// Procedural sky color (sRGB `0..=1`) for a world direction.
 pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
     let dir = direction.normalize_or_zero();
@@ -529,6 +604,12 @@ pub fn sky_color(direction: Vec3, params: &SkyParams) -> [f32; 3] {
         // Cube stars above the horizon.
         let star = star_brightness(dir) * params.night * smoothstep(0.02, 0.22, dir.y);
         color = add3(color, [0.95, 0.97, 1.0], star);
+    }
+
+    // Drifting clouds over everything (they also hide the sun/stars).
+    let clouds = cloud_coverage(dir, params);
+    if clouds > 0.0 {
+        color = mix3(color, cloud_tint(params), clouds * 0.9);
     }
 
     clamp3(color)
@@ -947,8 +1028,7 @@ fn apply_lighting(
         }
 
         // Vignette post effect (quality-gated, off on Android).
-        let vignette_wanted =
-            post_effects_allowed() && quality.vignette_enabled() && lighting.vignette > 0.001;
+        let vignette_wanted = quality.vignette_enabled() && lighting.vignette > 0.001;
         match vignette {
             Some(mut active_vignette) => {
                 if vignette_wanted {
@@ -971,7 +1051,7 @@ fn apply_lighting(
 
         // FXAA smoothing where MSAA is off, SSAO on High only; both off on
         // Android together with the other heavy post passes.
-        let fxaa_wanted = post_effects_allowed() && quality.fxaa_enabled();
+        let fxaa_wanted = quality.fxaa_enabled();
         match fxaa {
             Some(_) => {
                 if !fxaa_wanted {
@@ -1017,6 +1097,9 @@ struct AmbientParticle {
 struct AmbientParticleMaterial {
     handle: Handle<StandardMaterial>,
 }
+
+/// Emissive multiplier that makes the motes visible after camera exposure.
+const PARTICLE_EMISSIVE_SCALE: f32 = 60.0;
 
 /// Number of ambient particles around the player.
 pub const AMBIENT_PARTICLE_COUNT: usize = 36;
@@ -1085,9 +1168,11 @@ fn update_ambient_particles(
     let pulse = 0.75 + 0.25 * (time.elapsed_secs() * 2.0).sin();
     if let Some(mut material) = materials.get_mut(&material.handle) {
         // Warm dust by day, green-yellow fireflies at night. Intensity is
-        // baked into the linear emissive color.
+        // baked into the linear emissive color, which the camera exposure
+        // then scales down; the scale below keeps the motes visible.
         let mixed = mix3([1.0, 0.9, 0.7], [0.55, 1.0, 0.45], params.night);
-        let intensity = (0.25 + 0.6 * params.day + 1.4 * params.night) * pulse;
+        let intensity =
+            (0.25 + 0.6 * params.day + 1.4 * params.night) * pulse * PARTICLE_EMISSIVE_SCALE;
         material.emissive = LinearRgba::new(
             mixed[0] * intensity,
             mixed[1] * intensity,
@@ -1447,6 +1532,23 @@ mod tests {
             .expect("view descriptor");
         assert_eq!(view.dimension, Some(TextureViewDimension::Cube));
         assert_eq!(image.data.as_ref().map(Vec::len), Some(16 * 16 * 6 * 4));
+    }
+
+    #[test]
+    fn clouds_stay_above_horizon_and_are_deterministic() {
+        let params = sky_params(12.0);
+        assert_eq!(cloud_coverage(Vec3::NEG_Y, &params), 0.0);
+        assert_eq!(cloud_coverage(Vec3::ZERO, &params), 0.0);
+        let dir = Vec3::new(0.3, 0.8, 0.4);
+        let first = cloud_coverage(dir, &params);
+        assert!((0.0..=1.0).contains(&first));
+        assert_eq!(first, cloud_coverage(dir, &params));
+        assert_eq!(first, cloud_coverage(dir * 3.0, &params));
+
+        // Clouds are bright by day and dim at night.
+        let day = cloud_tint(&sky_params(12.0));
+        let night = cloud_tint(&sky_params(0.0));
+        assert!(day[0] > night[0] && day[2] >= night[2]);
     }
 
     #[test]

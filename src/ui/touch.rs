@@ -22,12 +22,12 @@ pub(super) struct TouchJoystickKnob;
 #[derive(Component, Debug)]
 pub(super) struct TouchJumpButton;
 
-const JOYSTICK_BASE_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.1);
-const JOYSTICK_BASE_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.35);
-const JOYSTICK_KNOB_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.45);
-const JUMP_BUTTON_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
-const JUMP_BUTTON_HELD_COLOR: Color = Color::srgba(1.0, 0.85, 0.3, 0.38);
-const JUMP_BUTTON_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.45);
+const JOYSTICK_BASE_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.06);
+const JOYSTICK_BASE_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.2);
+const JOYSTICK_KNOB_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.3);
+const JUMP_BUTTON_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.1);
+const JUMP_BUTTON_HELD_COLOR: Color = Color::srgba(1.0, 0.85, 0.3, 0.32);
+const JUMP_BUTTON_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.3);
 const JUMP_LABEL_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.88);
 
 fn circle_node() -> Node {
@@ -82,7 +82,7 @@ pub(super) fn spawn_touch_overlay(mut commands: Commands) {
                     Text::new("JUMP"),
                     Pickable::IGNORE,
                     TextFont {
-                        font_size: FontSize::Px(14.0),
+                        font_size: FontSize::Px(13.0),
                         ..default()
                     },
                     TextColor(JUMP_LABEL_COLOR),

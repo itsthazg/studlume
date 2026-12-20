@@ -1,7 +1,13 @@
 //! The cube R6-style avatar: model, physics body, movement and walk animation.
 
 use avian3d::prelude::*;
-use bevy::{prelude::*, time::Virtual};
+use bevy::{
+    asset::RenderAssetUsages,
+    image::{ImageSampler, ImageSamplerDescriptor},
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    time::Virtual,
+};
 
 use crate::{
     GameSet,
@@ -25,6 +31,7 @@ impl Plugin for PlayerPlugin {
                     player_movement,
                     update_facing,
                     animate_r6_limbs,
+                    update_player_shadow,
                 )
                     .chain()
                     .in_set(GameSet::Movement),
@@ -183,6 +190,7 @@ fn spawn_player(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let body_size = player_size();
 
@@ -239,6 +247,10 @@ fn spawn_player(
             Friction::ZERO.with_combine_rule(CoefficientCombine::Min),
             Restitution::ZERO.with_combine_rule(CoefficientCombine::Min),
             ground_caster,
+            // Long downward ray used only for the blob shadow, so it stays
+            // under the player while jumping instead of disappearing with
+            // the short ground probe.
+            RayCaster::new(Vec3::ZERO, Dir3::NEG_Y).with_max_distance(30.0),
             Transform::from_translation(spawn_translation),
         ))
         .with_children(|root| {
@@ -328,6 +340,100 @@ fn spawn_player(
                 }
             });
         });
+    spawn_player_shadow(&mut commands, &mut meshes, &mut materials, &mut images);
+}
+
+/// Flat dark disc under the player, drawn against the ground when there are
+/// no real-time shadows (Android GLES).
+#[derive(Component, Debug)]
+struct PlayerShadow;
+
+/// Radius of the blob shadow in meters.
+const PLAYER_SHADOW_RADIUS: f32 = 0.85;
+
+fn build_shadow_image() -> Image {
+    const SIZE: u32 = 64;
+    let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
+    let center = (SIZE as f32 - 1.0) / 2.0;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let dist = (dx * dx + dy * dy).sqrt() / center;
+            let falloff = (1.0 - dist).clamp(0.0, 1.0).powi(2);
+            let offset = ((y * SIZE + x) * 4) as usize;
+            data[offset + 3] = (falloff * 255.0 + 0.5) as u8;
+        }
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::linear());
+    image
+}
+
+fn spawn_player_shadow(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+) {
+    let mesh = meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(PLAYER_SHADOW_RADIUS)).mesh());
+    let material = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.0, 0.0, 0.0, 0.5),
+        base_color_texture: Some(images.add(build_shadow_image())),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    commands.spawn((
+        Name::new("Player Shadow"),
+        PlayerShadow,
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+        Transform::default(),
+        Visibility::Hidden,
+    ));
+}
+
+/// Project the blob shadow onto the ground below the player, shrinking and
+/// fading with jump height.
+fn update_player_shadow(
+    players: Query<(Entity, &Transform, &RayCaster, &RayHits), With<Player>>,
+    mut shadows: Query<(&mut Transform, &mut Visibility), With<PlayerShadow>>,
+) {
+    let Ok((player_entity, player_transform, ray, hits)) = players.single() else {
+        return;
+    };
+    let nearest = hits
+        .iter()
+        .filter(|hit| hit.entity != player_entity)
+        .min_by(|a, b| a.distance.total_cmp(&b.distance));
+    let Ok((mut shadow_transform, mut visibility)) = shadows.single_mut() else {
+        return;
+    };
+    let Some(hit) = nearest else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    let ground = ray.get_global_point(hit.distance);
+    let height = (player_transform.translation.y - ground.y).max(0.0);
+    // The physics origin sits at the body center; only height above the
+    // standing pose fades the shadow.
+    let air = (height - player_half_height()).max(0.0);
+    let scale = (1.0 - air / 5.0).clamp(0.4, 1.0);
+    *shadow_transform = Transform::from_translation(ground + Vec3::Y * 0.02)
+        .with_scale(Vec3::new(scale, 1.0, scale));
+    *visibility = Visibility::Visible;
 }
 
 /// Refresh [`Grounded`] from the downward shape cast results.

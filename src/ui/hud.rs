@@ -21,17 +21,21 @@ use crate::{
 };
 
 use super::{
-    ButtonColors, ButtonSelected, CHAT_HISTORY, COLOR_BORDER_SUBTLE, COLOR_PANEL,
-    COLOR_PANEL_HEADER, COLOR_TEXT, COLOR_TEXT_DIM, ChatLog, HOTBAR_ITEMS, HotbarSelection,
-    PauseAction, TOP_BAR_HEIGHT, chat_author_color, text_node, text_shadow,
+    ButtonColors, ButtonSelected, CHAT_VISIBLE_LINES, COLOR_BORDER_SUBTLE, COLOR_PANEL, COLOR_TEXT,
+    COLOR_TEXT_DIM, ChatLog, HOTBAR_ITEMS, HotbarSelection, PauseAction, TOP_BAR_HEIGHT,
+    chat_author_color, text_node, text_shadow,
 };
 
 /// Hotbar slot size in logical pixels.
 pub const HOTBAR_SLOT_SIZE: f32 = 56.0;
 /// Gap between hotbar slots in logical pixels.
 pub const HOTBAR_GAP: f32 = 6.0;
-/// Margin between the hotbar and the bottom edge of the window.
+/// Margin between the hotbar dock and the bottom edge of the window.
 pub const HOTBAR_BOTTOM_MARGIN: f32 = 14.0;
+/// Inner padding of the hotbar dock around the slots and health row.
+pub const HOTBAR_DOCK_PADDING: f32 = 10.0;
+/// Height of the health row above the slots (bar plus row gap).
+pub const HOTBAR_DOCK_HEALTH_HEIGHT: f32 = 20.0;
 /// Total hotbar width (4 slots, 3 gaps).
 pub const HOTBAR_WIDTH: f32 = 4.0 * HOTBAR_SLOT_SIZE + 3.0 * HOTBAR_GAP;
 
@@ -97,7 +101,7 @@ fn hud_bundle(title: String) -> impl Bundle {
             height: percent(100),
             ..default()
         },
-        children![top_bar(title), chat_box(), player_list(), bottom_center(),],
+        children![top_bar(title), chat_box(), bottom_center(),],
     )
 }
 
@@ -157,18 +161,41 @@ fn top_bar(title: String) -> impl Bundle {
             top: px(0),
             width: percent(100),
             height: px(TOP_BAR_HEIGHT),
-            padding: UiRect::axes(px(8), px(0)),
+            padding: UiRect::axes(px(12), px(0)),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::SpaceBetween,
             column_gap: px(8),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.80)),
-        hud_shadow(),
         children![
             (
                 Name::new("Top Bar Left"),
+                Pickable::IGNORE,
+                Node {
+                    height: px(38),
+                    padding: UiRect::horizontal(px(8)),
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(10),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(13)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
+                hud_shadow(),
+                children![
+                    menu_button(),
+                    (
+                        TopBarTitle,
+                        text_node(title, 16.0, COLOR_TEXT),
+                        text_shadow(),
+                    ),
+                ],
+            ),
+            (
+                Name::new("Top Bar Right"),
                 Pickable::IGNORE,
                 Node {
                     flex_direction: FlexDirection::Row,
@@ -176,27 +203,55 @@ fn top_bar(title: String) -> impl Bundle {
                     column_gap: px(8),
                     ..default()
                 },
-                children![
-                    menu_button(),
-                    (
-                        TopBarTitle,
-                        text_node(title, 17.0, COLOR_TEXT),
-                        text_shadow(),
-                    ),
-                ],
+                children![player_chip(), clock_chip()],
             ),
+        ],
+    )
+}
+
+fn hud_pill() -> Node {
+    Node {
+        height: px(32),
+        padding: UiRect::horizontal(px(10)),
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: px(6),
+        border: UiRect::all(px(1)),
+        border_radius: BorderRadius::all(px(11)),
+        ..default()
+    }
+}
+
+fn clock_chip() -> impl Bundle {
+    (
+        Name::new("Clock Chip"),
+        Pickable::IGNORE,
+        hud_pill(),
+        BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
+        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
+        children![(TopBarClock, text_node("14:00", 13.0, COLOR_TEXT_DIM))],
+    )
+}
+
+fn player_chip() -> impl Bundle {
+    (
+        Name::new("Player Chip"),
+        Pickable::IGNORE,
+        hud_pill(),
+        BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
+        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
+        children![
             (
-                Name::new("Top Bar Clock Chip"),
                 Pickable::IGNORE,
                 Node {
-                    padding: UiRect::axes(px(10), px(4)),
-                    border_radius: BorderRadius::all(px(8)),
-                    align_items: AlignItems::Center,
+                    width: px(14),
+                    height: px(14),
+                    border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.08)),
-                children![(TopBarClock, text_node("14:00", 13.0, COLOR_TEXT_DIM))],
+                BackgroundColor(Color::srgb(0.97, 0.82, 0.16)),
             ),
+            text_node("1", 12.0, COLOR_TEXT_DIM),
         ],
     )
 }
@@ -204,7 +259,7 @@ fn top_bar(title: String) -> impl Bundle {
 fn chat_line_slot(index: usize) -> impl Bundle {
     (
         ChatLineIndex(index),
-        text_node("", 12.0, COLOR_TEXT),
+        text_node("", 11.0, COLOR_TEXT),
         text_shadow(),
         children![(
             ChatLineMessage,
@@ -226,103 +281,34 @@ fn chat_box() -> impl Bundle {
         Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
-            left: px(10),
-            top: px(TOP_BAR_HEIGHT + 8.0),
-            width: px(286),
-            max_width: percent(58),
-            padding: UiRect::axes(px(10), px(8)),
+            left: px(12),
+            top: px(TOP_BAR_HEIGHT + 6.0),
+            width: px(240),
+            max_width: percent(46),
+            padding: UiRect::axes(px(10), px(6)),
             flex_direction: FlexDirection::Column,
-            row_gap: px(3),
+            row_gap: px(2),
             border_radius: BorderRadius::all(px(10)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.04, 0.05, 0.09, 0.44)),
-        hud_shadow(),
+        BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.34)),
         children![
-            text_node("CHAT", 10.0, Color::srgba(0.86, 0.89, 0.96, 0.55)),
+            (
+                Pickable::IGNORE,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(8),
+                    bottom: px(8),
+                    width: px(2),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.32, 0.82, 1.0, 0.55)),
+            ),
             chat_line_slot(0),
             chat_line_slot(1),
             chat_line_slot(2),
-            chat_line_slot(3),
-            chat_line_slot(4),
-        ],
-    )
-}
-
-fn player_list() -> impl Bundle {
-    (
-        Name::new("Player List"),
-        Pickable::IGNORE,
-        Node {
-            position_type: PositionType::Absolute,
-            right: px(10),
-            top: px(TOP_BAR_HEIGHT + 8.0),
-            width: px(164),
-            flex_direction: FlexDirection::Column,
-            border_radius: BorderRadius::all(px(10)),
-            overflow: Overflow::clip(),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.04, 0.05, 0.09, 0.46)),
-        hud_shadow(),
-        children![
-            (
-                Pickable::IGNORE,
-                Node {
-                    width: percent(100),
-                    padding: UiRect::axes(px(10), px(5)),
-                    ..default()
-                },
-                BackgroundColor(COLOR_PANEL_HEADER),
-                children![(text_node(
-                    "PLAYERS  -  1",
-                    10.0,
-                    Color::srgba(0.86, 0.89, 0.96, 0.6)
-                ),)],
-            ),
-            (
-                Pickable::IGNORE,
-                Node {
-                    width: percent(100),
-                    padding: UiRect::axes(px(10), px(7)),
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(8),
-                    ..default()
-                },
-                children![
-                    (
-                        Pickable::IGNORE,
-                        Node {
-                            width: px(22),
-                            height: px(22),
-                            border_radius: BorderRadius::all(px(6)),
-                            border: UiRect::all(px(1)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.97, 0.82, 0.16)),
-                        BorderColor::all(Color::srgba(0.0, 0.0, 0.0, 0.35)),
-                    ),
-                    text_node("You", 13.0, COLOR_TEXT),
-                    (
-                        Pickable::IGNORE,
-                        Node {
-                            flex_grow: 1.0,
-                            ..default()
-                        },
-                    ),
-                    (
-                        Pickable::IGNORE,
-                        Node {
-                            width: px(8),
-                            height: px(8),
-                            border_radius: BorderRadius::MAX,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.32, 0.86, 0.45)),
-                    ),
-                ],
-            ),
         ],
     )
 }
@@ -337,12 +323,31 @@ fn bottom_center() -> impl Bundle {
             bottom: px(0),
             width: percent(100),
             padding: UiRect::bottom(px(HOTBAR_BOTTOM_MARGIN)),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(8),
+            justify_content: JustifyContent::Center,
             ..default()
         },
-        children![health_panel(), hotbar()],
+        children![bottom_dock()],
+    )
+}
+
+fn bottom_dock() -> impl Bundle {
+    (
+        Name::new("Bottom Dock"),
+        Pickable::IGNORE,
+        Node {
+            width: px(HOTBAR_WIDTH + HOTBAR_DOCK_PADDING * 2.0),
+            padding: UiRect::all(px(HOTBAR_DOCK_PADDING)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(6),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(14)),
+            ..default()
+        },
+        BackgroundColor(COLOR_PANEL),
+        BorderColor::all(COLOR_BORDER_SUBTLE),
+        hud_shadow(),
+        children![health_row(), hotbar()],
     )
 }
 
@@ -358,30 +363,24 @@ pub fn health_color(fraction: f32) -> Color {
     }
 }
 
-fn health_panel() -> impl Bundle {
+fn health_row() -> impl Bundle {
     (
         Name::new("Health Bar"),
         Pickable::IGNORE,
         Node {
+            width: percent(100),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             column_gap: px(8),
-            padding: UiRect::axes(px(10), px(5)),
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(10)),
             ..default()
         },
-        BackgroundColor(COLOR_PANEL),
-        BorderColor::all(COLOR_BORDER_SUBTLE),
-        hud_shadow(),
         children![
-            text_node("Health", 12.0, COLOR_TEXT_DIM),
             (
                 Pickable::IGNORE,
                 Node {
-                    width: px(170),
-                    height: px(12),
-                    border_radius: BorderRadius::all(px(6)),
+                    flex_grow: 1.0,
+                    height: px(8),
+                    border_radius: BorderRadius::MAX,
                     overflow: Overflow::clip(),
                     ..default()
                 },
@@ -392,13 +391,16 @@ fn health_panel() -> impl Bundle {
                     Node {
                         width: percent(100),
                         height: percent(100),
-                        border_radius: BorderRadius::all(px(6)),
+                        border_radius: BorderRadius::MAX,
                         ..default()
                     },
                     BackgroundColor(health_color(1.0)),
                 )],
             ),
-            (HealthValueText, text_node("100 / 100", 12.0, COLOR_TEXT)),
+            (
+                HealthValueText,
+                text_node("100 / 100", 10.0, COLOR_TEXT_DIM)
+            ),
         ],
     )
 }
@@ -580,8 +582,8 @@ pub fn update_chat_display(
     mut authors: ChatAuthorQuery,
     mut messages: Query<(&ChatLineIndex, &mut TextSpan), With<ChatLineMessage>>,
 ) {
-    let visible = log.recent(CHAT_HISTORY);
-    let first_slot = CHAT_HISTORY.saturating_sub(visible.len());
+    let visible = log.recent(CHAT_VISIBLE_LINES);
+    let first_slot = CHAT_VISIBLE_LINES.saturating_sub(visible.len());
 
     for (slot, mut author_text, mut author_color) in &mut authors {
         let line = slot
@@ -623,14 +625,16 @@ pub fn update_chat_display(
 /// Screen-space rectangle (logical pixels) covered by the hotbar, expanded by
 /// a small finger-friendly margin.
 pub fn hotbar_screen_rect(window_size: Vec2) -> Rect {
-    let left = (window_size.x - HOTBAR_WIDTH) * 0.5;
-    let top = window_size.y - HOTBAR_BOTTOM_MARGIN - HOTBAR_SLOT_SIZE;
+    let dock_width = HOTBAR_WIDTH + HOTBAR_DOCK_PADDING * 2.0;
+    let dock_height = HOTBAR_DOCK_PADDING * 2.0 + HOTBAR_DOCK_HEALTH_HEIGHT + HOTBAR_SLOT_SIZE;
+    let left = (window_size.x - dock_width) * 0.5;
+    let top = window_size.y - HOTBAR_BOTTOM_MARGIN - dock_height;
     let margin = 6.0;
     Rect::new(
         (left - margin).max(0.0),
         (top - margin).max(0.0),
-        (left + HOTBAR_WIDTH + margin).min(window_size.x),
-        (top + HOTBAR_SLOT_SIZE + margin).min(window_size.y),
+        (left + dock_width + margin).min(window_size.x),
+        (window_size.y - HOTBAR_BOTTOM_MARGIN + margin).min(window_size.y),
     )
 }
 

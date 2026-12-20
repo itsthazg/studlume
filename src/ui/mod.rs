@@ -40,8 +40,6 @@ pub const TOP_BAR_HEIGHT: f32 = 46.0;
 
 /// Translucent panel background used by HUD widgets.
 pub(crate) const COLOR_PANEL: Color = Color::srgba(0.05, 0.06, 0.10, 0.46);
-/// Slightly lighter header strip inside panels.
-pub(crate) const COLOR_PANEL_HEADER: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
 /// Primary text color.
 pub(crate) const COLOR_TEXT: Color = Color::srgb(0.96, 0.97, 1.0);
 /// Secondary / dimmed text color.
@@ -74,8 +72,11 @@ pub(crate) fn text_shadow() -> TextShadow {
     }
 }
 
-/// Maximum number of lines kept in the chat history and shown by the chat box.
+/// Maximum number of lines kept in the chat history.
 pub const CHAT_HISTORY: usize = 5;
+/// Number of chat lines the HUD shows at once (the most recent ones).
+pub const CHAT_VISIBLE_LINES: usize = 3;
+const _: () = assert!(CHAT_VISIBLE_LINES <= CHAT_HISTORY);
 
 /// One chat message.
 #[derive(Debug, Clone, PartialEq, Eq)]
