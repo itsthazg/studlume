@@ -648,10 +648,12 @@ fn cloud_lit_from(here: f32, toward: Vec2) -> f32 {
     let mut frequency = 1.0;
     for (index, amplitude) in CLOUD_AMPLITUDES.into_iter().enumerate() {
         total += value_noise_2d(toward * frequency) * amplitude;
-        if here - total >= 0.06 {
+        // Later octaves only add, so the final difference lies in
+        // `[here - total - remaining, here - total]`.
+        if here - (total + CLOUD_REMAINING[index]) >= 0.06 {
             return 1.0;
         }
-        if here - (total + CLOUD_REMAINING[index]) <= -0.02 {
+        if here - total <= -0.02 {
             return 0.0;
         }
         frequency *= 2.03;
@@ -2391,17 +2393,19 @@ mod tests {
                     let lit_full = smoothstep(-0.02, 0.06, here - cloud_fbm(p + sun_offset));
                     assert!((lit_fast - lit_full).abs() < 1e-6);
 
-                    // The public helpers agree with the raw formulas.
+                    // The public helpers agree with the raw formulas. They
+                    // recompute the wind phase from the clock, so allow a
+                    // little trig rounding relative to the precomputed wind.
                     let coverage_ref = smoothstep(0.52, 0.66, here) * smoothstep(0.02, 0.2, dir.y);
-                    assert!((cloud_coverage(dir, &params) - coverage_ref).abs() < 1e-6);
+                    assert!((cloud_coverage(dir, &params) - coverage_ref).abs() < 1e-5);
                     if coverage_ref > 0.0 {
                         saw_cloud = true;
                     }
-                    assert!((cloud_light(dir, &params) - lit_full).abs() < 1e-6);
+                    assert!((cloud_light(dir, &params) - lit_full).abs() < 1e-5);
                     let cirrus_ref = smoothstep(0.55, 0.72, cloud_fbm(cirrus_point))
                         * smoothstep(0.05, 0.28, dir.y)
                         * 0.22;
-                    assert!((cirrus_coverage(dir, &params) - cirrus_ref).abs() < 1e-6);
+                    assert!((cirrus_coverage(dir, &params) - cirrus_ref).abs() < 1e-5);
                 }
             }
         }
