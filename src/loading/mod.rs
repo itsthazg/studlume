@@ -174,6 +174,15 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Ease-out with overshoot (classic "back" pop): shoots past 1.0 around
+/// `t = 0.7` before settling exactly on it.
+pub fn ease_out_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let c1 = 1.70158;
+    let c3 = c1 + 1.0;
+    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+}
+
 /// Ease-in-out cubic for fades.
 pub fn ease_in_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -181,6 +190,41 @@ pub fn ease_in_out_cubic(t: f32) -> f32 {
         4.0 * t * t * t
     } else {
         1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// Boot splash animation ("scale + fade": the logo pops in, then zooms
+/// away): returns `(scale, alpha)` for the boot artwork at `elapsed`
+/// seconds into a splash lasting `boot_secs`.
+///
+/// - Pop-in (`0..BOOT_POP_SECS`): scale eases from [`BOOT_POP_START_SCALE`]
+///   to 1.0 with an overshoot past 1.0, alpha fades in.
+/// - Hold: scale 1.0, alpha 1.0.
+/// - Zoom-away (last [`BOOT_ZOOM_SECS`]): scale grows to
+///   [`BOOT_ZOOM_END_SCALE`] with an ease-in while alpha fades to 0, so
+///   the artwork has zoomed off-screen by the time the shared fade
+///   overlay hands over to the loading screen.
+pub const BOOT_POP_SECS: f32 = 0.45;
+/// Duration of the closing zoom-away phase of the boot splash.
+pub const BOOT_ZOOM_SECS: f32 = 0.5;
+/// Artwork scale at the very first frame of the pop-in.
+pub const BOOT_POP_START_SCALE: f32 = 0.7;
+/// Artwork scale at the end of the zoom-away (fully faded by then).
+pub const BOOT_ZOOM_END_SCALE: f32 = 1.45;
+
+pub fn boot_logo_transform(elapsed: f32, boot_secs: f32) -> (f32, f32) {
+    let zoom_start = (boot_secs - BOOT_ZOOM_SECS).max(BOOT_POP_SECS);
+    if elapsed >= zoom_start {
+        let p = ((elapsed - zoom_start) / BOOT_ZOOM_SECS.max(f32::EPSILON)).clamp(0.0, 1.0);
+        let scale = 1.0 + (BOOT_ZOOM_END_SCALE - 1.0) * p * p * p;
+        let alpha = 1.0 - p * p;
+        (scale, alpha.clamp(0.0, 1.0))
+    } else if elapsed <= BOOT_POP_SECS {
+        let p = (elapsed / BOOT_POP_SECS).clamp(0.0, 1.0);
+        let scale = BOOT_POP_START_SCALE + (1.0 - BOOT_POP_START_SCALE) * ease_out_back(p);
+        (scale, ease_out_cubic(p))
+    } else {
+        (1.0, 1.0)
     }
 }
 
@@ -398,13 +442,12 @@ fn update_boot(
     }
     // The boot screen shows only the full artwork, cover-fit so it fills
     // the display in every orientation (landscape crops the black margins).
-    // The shared fade overlay handles the transition to the loading screen,
-    // so the artwork stays fully opaque until that overlay covers it instead
-    // of fading to black early.
-    let fade_in = ease_out_cubic((elapsed / (config.boot_secs * 0.45).max(0.01)).clamp(0.0, 1.0));
-    // Start slightly zoomed in so the artwork covers the whole screen at
-    // every moment of the animation, then settle to the exact cover size.
-    let scale = 1.06 - 0.06 * fade_in;
+    // Animation follows the "scale + fade" splash: the logo pops in with
+    // an overshoot, holds, then zooms away while fading out over the last
+    // half second; the shared fade overlay then hands over to the loading
+    // screen. The boot root is black and the artwork background is black,
+    // so the smaller-than-cover pop start has no visible edge.
+    let (scale, alpha) = boot_logo_transform(elapsed, config.boot_secs);
     let (base, rect) = artwork_layout(window_size, LOGO_ASPECT, logo.landscape_rect);
     let size = base * scale;
     let pos = (window_size - size) / 2.0;
@@ -414,7 +457,7 @@ fn update_boot(
         node.left = Val::Px(pos.x);
         node.top = Val::Px(pos.y);
         image.rect = rect;
-        image.color = Color::srgba(1.0, 1.0, 1.0, fade_in);
+        image.color = Color::srgba(1.0, 1.0, 1.0, alpha);
     }
 }
 
@@ -727,6 +770,38 @@ mod tests {
             assert!(v >= prev && v <= 1.0);
             prev = v;
         }
+    }
+
+    #[test]
+    fn boot_logo_pops_then_zooms_away() {
+        // Ease-out-back endpoints and overshoot.
+        assert_eq!(ease_out_back(0.0), 0.0);
+        assert!((ease_out_back(1.0) - 1.0).abs() < 1e-6);
+        assert!(ease_out_back(0.7) > 1.05, "pop must overshoot");
+
+        let boot_secs = 1.5;
+        // First frame: small and transparent.
+        let (scale, alpha) = boot_logo_transform(0.0, boot_secs);
+        assert!((scale - BOOT_POP_START_SCALE).abs() < 1e-6);
+        assert_eq!(alpha, 0.0);
+        // Mid-pop: overshoot past full size while fading in.
+        let (scale, alpha) = boot_logo_transform(BOOT_POP_SECS * 0.7, boot_secs);
+        assert!(scale > 1.0, "pop overshoot expected, got {scale}");
+        assert!(alpha > 0.5 && alpha < 1.0);
+        // Hold phase: settled at full size, fully opaque.
+        let (scale, alpha) = boot_logo_transform(0.75, boot_secs);
+        assert_eq!((scale, alpha), (1.0, 1.0));
+        // Zoom-away: grows past full size while fading out, ending faded.
+        let (mid_scale, mid_alpha) = boot_logo_transform(boot_secs - 0.25, boot_secs);
+        assert!(mid_scale > 1.03 && mid_scale < BOOT_ZOOM_END_SCALE);
+        assert!(mid_alpha > 0.0 && mid_alpha < 0.9);
+        let (end_scale, end_alpha) = boot_logo_transform(boot_secs, boot_secs);
+        assert!((end_scale - BOOT_ZOOM_END_SCALE).abs() < 1e-6);
+        assert_eq!(end_alpha, 0.0);
+        // Past the end stays clamped.
+        let (scale, alpha) = boot_logo_transform(boot_secs + 1.0, boot_secs);
+        assert_eq!(alpha, 0.0);
+        assert!(scale <= BOOT_ZOOM_END_SCALE + 1e-6);
     }
 
     #[test]

@@ -633,6 +633,13 @@ Important engineering decisions for `studlume`.
     use. Flat Terrain's floor uses the grass PBR maps (white base color,
     same 8-stud tiling); Baseplate keeps the procedural stud grid.
   - Release metadata bumps `versionCode` to 35 (`versionName 0.1.0`).
+- v36 boot splash animation follows the referenced "scale + fade" style
+  (logo pops, then zooms away): `boot_logo_transform` pops the boot
+  artwork in from 0.7x with an ease-out-back overshoot and fade-in over
+  0.45 s, holds, then zooms to 1.45x while fading out over the last
+  0.5 s of `boot_secs`; the existing black-overlay crossfade then hands
+  over to the loading screen. Release metadata bumps `versionCode` to
+  36 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -646,7 +653,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 35`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 36`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
@@ -685,8 +692,10 @@ Important engineering decisions for `studlume`.
   just one artwork `ImageNode` (full `boot_logo.png` by default, or
   `boot_logo_small.png` when `BootConfig.use_full_logo` is disabled) with
   `NodeImageMode::Stretch` on the artwork-sized node (the default Auto mode
-  re-fits the image inside the node and leaves black bars). Boot keeps the
-  1.06 -> 1.0 zoom and ease-out fade-in. There is no loading bar, status/tip/
+  re-fits the image inside the node and leaves black bars). Boot uses the
+  "scale + fade" splash (pop in with an ease-out-back overshoot from
+  0.7x, hold, then zoom away to 1.45x while fading out over the last
+  0.5 s; see `boot_logo_transform`). There is no loading bar, status/tip/
   error text, skip hint, glow overlay or particle layer; the tips file was
   removed.
 - Logo variants live in `assets/studlume/` (`boot_logo.png` 1080x2400 and
