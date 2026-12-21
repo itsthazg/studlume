@@ -14,6 +14,7 @@ use crate::{
     camera::{MainCamera, OrbitCamera},
     constants::*,
     input::PlayerInput,
+    lighting::{Lighting, sky_params, sun_shadows_enabled},
 };
 
 pub struct PlayerPlugin;
@@ -343,8 +344,12 @@ fn spawn_player(
     spawn_player_shadow(&mut commands, &mut meshes, &mut materials, &mut images);
 }
 
-/// Flat dark disc under the player, drawn against the ground when there are
-/// no real-time shadows (Android GLES).
+/// Flat dark disc under the player, drawn against the ground only when the
+/// sun casts no real-time shadow (deep dusk/night). Whenever the sun
+/// shadow maps are enabled the blob must stay hidden: drawing both puts a
+/// view-independent dark disc under the feet that disagrees with the real
+/// cast shadow (which points away from the sun), and the mismatch reads
+/// as a broken shadow as soon as the camera orbits.
 #[derive(Component, Debug)]
 struct PlayerShadow;
 
@@ -406,15 +411,27 @@ fn spawn_player_shadow(
 }
 
 /// Project the blob shadow onto the ground below the player, shrinking and
-/// fading with jump height.
+/// fading with jump height. Hidden whenever the sun's real shadow maps are
+/// enabled (see [`PlayerShadow`]); the day factor is read from the current
+/// clock, at most one frame stale, which is fine for a shadow toggle.
 #[allow(clippy::type_complexity)]
 fn update_player_shadow(
+    lighting: Res<Lighting>,
     players: Query<
         (Entity, &Transform, &RayCaster, &RayHits),
         (With<Player>, Without<PlayerShadow>),
     >,
     mut shadows: Query<(&mut Transform, &mut Visibility), (With<PlayerShadow>, Without<Player>)>,
 ) {
+    let Ok((mut shadow_transform, mut visibility)) = shadows.single_mut() else {
+        return;
+    };
+    if sun_shadows_enabled(sky_params(lighting.clock_time).day) {
+        if *visibility != Visibility::Hidden {
+            *visibility = Visibility::Hidden;
+        }
+        return;
+    }
     let Ok((player_entity, player_transform, ray, hits)) = players.single() else {
         return;
     };
@@ -422,11 +439,10 @@ fn update_player_shadow(
         .iter()
         .filter(|hit| hit.entity != player_entity)
         .min_by(|a, b| a.distance.total_cmp(&b.distance));
-    let Ok((mut shadow_transform, mut visibility)) = shadows.single_mut() else {
-        return;
-    };
     let Some(hit) = nearest else {
-        *visibility = Visibility::Hidden;
+        if *visibility != Visibility::Hidden {
+            *visibility = Visibility::Hidden;
+        }
         return;
     };
     let ground = ray.get_global_point(hit.distance);
@@ -435,9 +451,14 @@ fn update_player_shadow(
     // standing pose fades the shadow.
     let air = (height - player_half_height()).max(0.0);
     let scale = (1.0 - air / 5.0).clamp(0.4, 1.0);
-    *shadow_transform = Transform::from_translation(ground + Vec3::Y * 0.02)
+    let desired = Transform::from_translation(ground + Vec3::Y * 0.02)
         .with_scale(Vec3::new(scale, 1.0, scale));
-    *visibility = Visibility::Visible;
+    if *shadow_transform != desired {
+        *shadow_transform = desired;
+    }
+    if *visibility != Visibility::Visible {
+        *visibility = Visibility::Visible;
+    }
 }
 
 /// Refresh [`Grounded`] from the downward shape cast results.
@@ -633,6 +654,7 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
 
         let mut world = World::new();
+        world.insert_resource(Lighting::default());
         world
             .run_system_once(update_player_shadow)
             .expect("blob shadow system should initialize");

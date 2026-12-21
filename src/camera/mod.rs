@@ -5,7 +5,11 @@
 //! right-mouse drag on desktop); distance is driven by
 //! [`PlayerInput::zoom_delta`] (pinch on mobile, mouse wheel on desktop).
 
-use bevy::{light::Skybox, prelude::*, time::Virtual};
+use bevy::{
+    light::{ShadowFilteringMethod, Skybox},
+    prelude::*,
+    time::Virtual,
+};
 
 use crate::{GameSet, constants::studs, input::PlayerInput, player::Player};
 
@@ -212,7 +216,15 @@ fn spawn_camera(mut commands: Commands) {
         // the GLES driver can render to half-float targets (so tone mapping
         // and color grading still run); several mobile drivers mishandle
         // half-float render passes.
-        .insert_if(bevy::camera::Hdr, || !cfg!(target_os = "android"));
+        .insert_if(bevy::camera::Hdr, || !cfg!(target_os = "android"))
+        // The default Gaussian shadow filter taps the shadow map 9 times
+        // per lit fragment (18 in cascade overlap zones). On Android GLES
+        // use the single hardware-PCF tap instead; at phone pixel densities
+        // the harder shadow edges are acceptable and the main pass gets
+        // dramatically cheaper. Desktop keeps Gaussian.
+        .insert_if(ShadowFilteringMethod::Hardware2x2, || {
+            cfg!(target_os = "android")
+        });
 }
 
 type PlayerTransformQuery<'w, 's> =
@@ -301,7 +313,13 @@ fn update_orbit_camera(
     let offset = orbit_offset(orbit.yaw, orbit.pitch, orbit.distance);
     let mut position = orbit.focus + offset;
     position.y = position.y.max(MIN_CAMERA_HEIGHT);
-    *transform = Transform::from_translation(position).looking_at(orbit.focus, Vec3::Y);
+    let desired = Transform::from_translation(position).looking_at(orbit.focus, Vec3::Y);
+    // Only write on change: an unconditional write marks the camera
+    // transform (and its propagation/cascade rebuild inputs) dirty every
+    // frame, even while the player and camera are perfectly still.
+    if *transform != desired {
+        *transform = desired;
+    }
 }
 
 #[cfg(test)]

@@ -46,11 +46,16 @@ use crate::{GameSet, camera::MainCamera, player::Player};
 /// Lower than the physical ~100k lux on purpose: the camera uses the engine's
 /// default EV100, and a physical sun there clips lit surfaces to white,
 /// flattening their color.
-pub const SUN_MAX_ILLUMINANCE: f32 = 6_000.0;
+///
+/// Paired with [`BASE_AMBIENT_BRIGHTNESS`] so the noon sun/ambient ratio
+/// stays near 2.6:1 (the sun term is divided by PI in the lighting shader,
+/// the ambient term is not). A much wider ratio blows lit faces to white
+/// while shadowed faces collapse to dark blue.
+pub const SUN_MAX_ILLUMINANCE: f32 = 4_200.0;
 /// Moon illuminance at full night (lux), before `Lighting::brightness`.
 pub const MOON_MAX_ILLUMINANCE: f32 = 900.0;
 /// Ambient light brightness at full daylight with `ambient = 1.0`.
-pub const BASE_AMBIENT_BRIGHTNESS: f32 = 300.0;
+pub const BASE_AMBIENT_BRIGHTNESS: f32 = 520.0;
 /// `Skybox::brightness` at full daylight with `brightness = 1.0`.
 pub const SKYBOX_BASE_BRIGHTNESS: f32 = 1000.0;
 /// Exponential fog density at `fog = 1.0` (per meter).
@@ -83,8 +88,8 @@ pub const FOG_VOLUME_LIGHT_INTENSITY: f32 = 5.3;
 pub fn fog_volume_half_extent(quality: QualityPreset) -> f32 {
     match quality {
         QualityPreset::Low => 11.0,
-        QualityPreset::Medium => 24.0,
-        QualityPreset::High => 44.0,
+        QualityPreset::Medium => 20.0,
+        QualityPreset::High => 40.0,
     }
 }
 
@@ -112,12 +117,14 @@ pub fn fog_volume_color(params: &SkyParams) -> Color {
 }
 /// Bloom intensity at `bloom = 1.0`.
 pub const BLOOM_MAX_INTENSITY: f32 = 0.8;
-/// Punchy saturation applied through color grading (1.0 = neutral).
-pub const COLOR_SATURATION: f32 = 1.18;
+/// Saturation applied through color grading (1.0 = neutral).
+pub const COLOR_SATURATION: f32 = 1.08;
 
 /// Support gate for the heavy post effects (bloom and SSAO), which stay off
 /// on Android where their passes are unreliable on mobile GLES drivers.
-/// Vignette and FXAA are simple full-screen passes and run everywhere.
+/// Vignette and FXAA also stay off on Android: both are full-screen passes
+/// at native panel resolution, and phone pixel densities hide the aliasing
+/// FXAA would fix. Desktop keeps them per quality preset.
 pub fn post_effects_allowed() -> bool {
     !cfg!(target_os = "android")
 }
@@ -182,11 +189,16 @@ impl QualityPreset {
     }
 
     /// Maximum shadow distance in meters.
+    ///
+    /// Kept tight: the far cascade's texel size grows with this distance, so
+    /// a long range means chunky, crawling shadows beyond a few meters.
+    /// Must stay above the volumetric fog cube corner plus the maximum
+    /// camera orbit offset (see the fog/shadow invariant test).
     pub fn shadow_distance(self) -> f32 {
         match self {
             QualityPreset::Low => 35.0,
-            QualityPreset::Medium => 60.0,
-            QualityPreset::High => 100.0,
+            QualityPreset::Medium => 50.0,
+            QualityPreset::High => 90.0,
         }
     }
 
@@ -194,8 +206,8 @@ impl QualityPreset {
     pub fn first_cascade_far_bound(self) -> f32 {
         match self {
             QualityPreset::Low => 20.0,
-            QualityPreset::Medium => 12.0,
-            QualityPreset::High => 14.0,
+            QualityPreset::Medium => 10.0,
+            QualityPreset::High => 12.0,
         }
     }
 
@@ -218,27 +230,32 @@ impl QualityPreset {
     pub fn sky_face_size(self) -> u32 {
         match self {
             QualityPreset::Low => 32,
-            QualityPreset::Medium => 64,
             // Regenerating the sky on the CPU is costlier on phones; the
-            // 64 px face is already smooth at phone resolutions.
+            // smaller faces are already smooth at phone resolutions and
+            // roughly halve the rebuild hitch on the default preset.
+            QualityPreset::Medium if cfg!(target_os = "android") => 48,
+            QualityPreset::Medium => 64,
             QualityPreset::High if cfg!(target_os = "android") => 64,
             QualityPreset::High => 96,
         }
     }
 
     /// Whether the vignette post effect is applied at this preset.
+    /// Off on Android, where the pass costs a full native-resolution
+    /// read/write for a purely cosmetic corner darkening.
     pub fn vignette_enabled(self) -> bool {
-        !matches!(self, QualityPreset::Low)
+        !matches!(self, QualityPreset::Low) && !cfg!(target_os = "android")
     }
 
     /// Whether FXAA smoothing is applied (only where MSAA is off).
+    /// Off on Android at every preset: high-DPI panels mostly hide the
+    /// aliasing, and the pass is a full native-resolution multi-tap read.
     pub fn fxaa_enabled(self) -> bool {
         match self {
             QualityPreset::Low => false,
-            QualityPreset::Medium => true,
-            // Android High has no MSAA, so it still needs FXAA; desktop High
-            // relies on 4x MSAA instead.
-            QualityPreset::High => cfg!(target_os = "android"),
+            QualityPreset::Medium => !cfg!(target_os = "android"),
+            // Desktop High relies on 4x MSAA instead.
+            QualityPreset::High => false,
         }
     }
 
@@ -265,7 +282,7 @@ impl QualityPreset {
         match self {
             QualityPreset::Low if cfg!(target_os = "android") => 0,
             QualityPreset::Medium if cfg!(target_os = "android") => 0,
-            QualityPreset::High if cfg!(target_os = "android") => 8,
+            QualityPreset::High if cfg!(target_os = "android") => 6,
             QualityPreset::Low => 8,
             QualityPreset::Medium => 16,
             QualityPreset::High => 28,
@@ -280,8 +297,8 @@ impl QualityPreset {
     pub fn sky_refresh_interval(self) -> f32 {
         match self {
             QualityPreset::Low if cfg!(target_os = "android") => 1.5,
-            QualityPreset::Medium if cfg!(target_os = "android") => 0.8,
-            QualityPreset::High if cfg!(target_os = "android") => 0.5,
+            QualityPreset::Medium if cfg!(target_os = "android") => 1.0,
+            QualityPreset::High if cfg!(target_os = "android") => 0.8,
             QualityPreset::Low => 0.5,
             QualityPreset::Medium => 0.3,
             QualityPreset::High => 0.2,
@@ -467,6 +484,14 @@ pub fn sky_params(clock_time: f32) -> SkyParams {
     }
 }
 
+/// Whether the sun casts real-time shadows for a day factor (`0..=1`).
+/// Single source for the threshold used by `apply_lighting` and by the
+/// player's blob-shadow fallback, which must never draw on top of a real
+/// sun shadow.
+pub fn sun_shadows_enabled(day: f32) -> bool {
+    day > 0.01
+}
+
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [
         a[0] + (b[0] - a[0]) * t,
@@ -503,8 +528,10 @@ pub fn sun_color(twilight: f32) -> [f32; 3] {
 /// Ambient light color (sRGB) for the current day/twilight factors.
 pub fn ambient_color(day: f32, twilight: f32) -> [f32; 3] {
     // Cool sky fill against the warm sun keeps shadowed faces readable.
-    let night = [0.14, 0.2, 0.42];
-    let daylight = [0.55, 0.68, 0.95];
+    // Kept desaturated: a strongly blue ambient tints every shadowed face
+    // electric blue against the neutral lit faces.
+    let night = [0.22, 0.28, 0.48];
+    let daylight = [0.72, 0.80, 0.96];
     let sunset = [0.92, 0.66, 0.55];
     let base = mix3(night, daylight, day.clamp(0.0, 1.0));
     mix3(base, sunset, twilight.clamp(0.0, 1.0) * 0.45)
@@ -1024,6 +1051,11 @@ fn setup_celestial_lights(mut commands: Commands) {
             illuminance: SUN_MAX_ILLUMINANCE,
             // Shadows feed both the PBR pass and the volumetric light shafts.
             shadow_maps_enabled: true,
+            // Slightly above the engine defaults (0.02 / 1.8): our cascades
+            // have large texels at distance, where grazing faces otherwise
+            // show acne stripes that crawl as the camera moves.
+            shadow_depth_bias: 0.05,
+            shadow_normal_bias: 2.0,
             ..default()
         },
         Transform::from_xyz(20.0, 50.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -1261,7 +1293,7 @@ fn apply_lighting(
         if light.color != color {
             light.color = color;
         }
-        let shadows = params.day > 0.01;
+        let shadows = sun_shadows_enabled(params.day);
         if light.shadow_maps_enabled != shadows {
             light.shadow_maps_enabled = shadows;
         }
@@ -2059,9 +2091,12 @@ mod tests {
             QualityPreset::Medium,
             QualityPreset::High,
         );
-        assert!(!low.vignette_enabled() && medium.vignette_enabled() && high.vignette_enabled());
-        assert!(!low.fxaa_enabled() && medium.fxaa_enabled());
-        assert_eq!(high.fxaa_enabled(), cfg!(target_os = "android"));
+        assert!(!low.vignette_enabled());
+        assert_eq!(medium.vignette_enabled(), !cfg!(target_os = "android"));
+        assert_eq!(high.vignette_enabled(), !cfg!(target_os = "android"));
+        assert!(!low.fxaa_enabled());
+        assert_eq!(medium.fxaa_enabled(), !cfg!(target_os = "android"));
+        assert!(!high.fxaa_enabled());
         assert!(!low.ssao_enabled() && !medium.ssao_enabled() && high.ssao_enabled());
         assert_eq!(post_effects_allowed(), !cfg!(target_os = "android"));
         assert!(!bloom_is_wanted(low, 1.0));
@@ -2091,11 +2126,14 @@ mod tests {
         #[cfg(target_os = "android")]
         {
             assert_eq!(low.sky_refresh_interval(), 1.5);
-            assert_eq!(medium.sky_refresh_interval(), 0.8);
-            assert_eq!(high.sky_refresh_interval(), 0.5);
+            assert_eq!(medium.sky_refresh_interval(), 1.0);
+            assert_eq!(high.sky_refresh_interval(), 0.8);
+            assert_eq!(low.sky_face_size(), 32);
+            assert_eq!(medium.sky_face_size(), 48);
+            assert_eq!(high.sky_face_size(), 64);
             assert_eq!(low.volumetric_steps(), 0);
             assert_eq!(medium.volumetric_steps(), 0);
-            assert_eq!(high.volumetric_steps(), 8);
+            assert_eq!(high.volumetric_steps(), 6);
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -2106,6 +2144,32 @@ mod tests {
             assert_eq!(medium.volumetric_steps(), 16);
             assert_eq!(high.volumetric_steps(), 28);
         }
+    }
+
+    #[test]
+    fn sun_shadows_follow_day_threshold() {
+        assert!(!sun_shadows_enabled(0.0));
+        assert!(!sun_shadows_enabled(0.01));
+        assert!(sun_shadows_enabled(0.02));
+        assert!(sun_shadows_enabled(1.0));
+    }
+
+    #[test]
+    fn noon_sun_to_ambient_ratio_stays_readable() {
+        // The lighting shader divides the directional term by PI but not
+        // the ambient term, so this is the effective lit/shadow ratio.
+        let ratio = (SUN_MAX_ILLUMINANCE / std::f32::consts::PI) / BASE_AMBIENT_BRIGHTNESS;
+        assert!(
+            (2.0..3.0).contains(&ratio),
+            "noon sun/ambient ratio drifted out of the readable band: {ratio}"
+        );
+
+        // Ambient daylight fill must stay desaturated (no channel may run
+        // far ahead of the others) so shadows do not tint electric blue.
+        let ambient = ambient_color(1.0, 0.0);
+        let spread = ambient.iter().copied().fold(f32::MIN, f32::max)
+            - ambient.iter().copied().fold(f32::MAX, f32::min);
+        assert!(spread < 0.3, "ambient daylight too saturated: {ambient:?}");
     }
 
     #[test]

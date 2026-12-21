@@ -518,11 +518,19 @@ pub fn sync_hotbar_selection(
     }
 }
 
-/// Mirror the lighting clock into the top bar chip.
+/// Mirror the lighting clock into the top bar chip. The formatted label
+/// only changes once per game minute, so the string is rebuilt (and the
+/// text node touched) only when the rounded minute actually rolls over.
 pub fn update_top_bar_clock(
     lighting: Res<Lighting>,
     mut clocks: Query<&mut Text, With<TopBarClock>>,
+    mut last_minute: Local<Option<u64>>,
 ) {
+    let minute_key = (lighting.clock_time.rem_euclid(24.0) * 60.0).round() as u64 % 1440;
+    if *last_minute == Some(minute_key) {
+        return;
+    }
+    *last_minute = Some(minute_key);
     let label = lighting.clock_label();
     for mut clock in &mut clocks {
         if clock.0 != label {
@@ -532,10 +540,13 @@ pub fn update_top_bar_clock(
 }
 
 /// Mirror the player's [`Health`] into the health bar and its numeric label.
+/// The numeric label is formatted only when the displayed integer changes,
+/// not once per frame.
 pub fn update_health_bar(
     players: Query<&Health, With<Player>>,
     mut fills: Query<(&mut Node, &mut BackgroundColor), With<HealthBarFill>>,
     mut values: Query<&mut Text, With<HealthValueText>>,
+    mut last_shown_max: Local<Option<(i64, i64)>>,
 ) {
     let Ok(health) = players.single() else {
         return;
@@ -553,14 +564,12 @@ pub fn update_health_bar(
         }
     }
 
-    if let Ok(mut value) = values.single_mut() {
-        let label = format!(
-            "{:.0} / {:.0}",
-            health.current.clamp(0.0, health.max).ceil(),
-            health.max
-        );
-        if value.0 != label {
-            value.0 = label;
+    let shown_current = health.current.clamp(0.0, health.max).ceil() as i64;
+    let shown_max = health.max.ceil() as i64;
+    if *last_shown_max != Some((shown_current, shown_max)) {
+        *last_shown_max = Some((shown_current, shown_max));
+        if let Ok(mut value) = values.single_mut() {
+            value.0 = format!("{shown_current} / {shown_max}");
         }
     }
 }
@@ -592,9 +601,12 @@ pub fn update_chat_display(
             .and_then(|index| visible.get(index));
         match line {
             Some(line) => {
-                let label = format!("{}: ", line.author);
-                if author_text.0 != label {
-                    author_text.0 = label;
+                // Compare without allocating the formatted label every frame.
+                let label_matches = author_text.0.len() == line.author.len() + 2
+                    && author_text.0.starts_with(line.author.as_str())
+                    && author_text.0.ends_with(": ");
+                if !label_matches {
+                    author_text.0 = format!("{}: ", line.author);
                 }
                 let color = chat_author_color(&line.author);
                 if author_color.0 != color {

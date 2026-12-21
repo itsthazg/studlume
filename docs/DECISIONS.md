@@ -526,6 +526,45 @@ Important engineering decisions for `studlume`.
   - Release metadata bumps `versionCode` to 30 (`versionName 0.1.0`).
     Verification on a real device still needs a fresh v30 log/screenshot/FPS
     because the only available device log is from v28.
+- v31 shadow/lighting/performance pass (v30 device report: shadows break
+  when the camera view angle moves, lighting still looks bad/wrong, and the
+  lag improved only slightly):
+  - The player's blob shadow and the sun's real shadow map were both drawn
+    in daylight. The blob is view-independent (always directly under the
+    feet) while the real cast shadow points away from the sun, so the pair
+    disagrees more the more the camera orbits — read on device as a broken
+    shadow. The blob now shows only when `sun_shadows_enabled(day)` is
+    false (same threshold `apply_lighting` uses), i.e. deep dusk/night.
+  - Shadow sampling on Android switches from the default Gaussian filter
+    (9 shadow-map taps per lit fragment, 18 in cascade overlap) to
+    `ShadowFilteringMethod::Hardware2x2` on the camera (single hardware
+    PCF tap). This is the largest remaining per-pixel cost in the PBR pass.
+    Cascade ranges tighten (Medium 60 -> 50 m with first bound 12 -> 10 m,
+    High 100 -> 90 m / 14 -> 12 m) so far-cascade texels shrink instead of
+    crawling, and the volumetric fog cube shrinks to match (Medium half
+    24 -> 20 m, High 44 -> 40 m), keeping the cube-inside-cascades
+    invariant. Sun shadow biases rise slightly (depth 0.02 -> 0.05, normal
+    1.8 -> 2.0) against grazing-angle acne at those texel sizes.
+  - Lighting balance is corrected rather than re-tweaked by eye: the shader
+    divides the directional term by PI but not the ambient term, so the old
+    6000 sun / 300 ambient pairing was a ~6.4:1 lit/shadow ratio that blew
+    lit faces out while shadows collapsed. Noon is now 4200 / 520 (~2.6:1),
+    ambient daylight/night colors are desaturated so shadowed faces stop
+    tinting electric blue, and color-grading saturation drops 1.18 -> 1.08.
+    A unit test pins the ratio band and the ambient saturation spread.
+  - Android post stack is now tonemapping only: FXAA and vignette are
+    disabled at every preset (both are full native-resolution passes;
+    high-DPI panels hide the aliasing). Android sky faces drop to
+    32/48/64 px with refresh intervals 1.5/1.0/0.8 s, halving the default
+    preset's periodic CPU rebuild hitch, and High volumetric steps drop
+    8 -> 6. The orbit camera and touch overlay now compare-before-write,
+    and the HUD clock/health/chat labels format only when their displayed
+    value changes.
+  - Release metadata bumps `versionCode` to 31 (`versionName 0.1.0`).
+    Device verification still needs a fresh v31 screenshot/log/FPS: the
+    shadow complaint could not be reproduced in Termux (no device or
+    logcat), so the fixes above target the confirmed double-shadow defect,
+    cascade texel size, and the audited GPU/CPU hot paths.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -539,7 +578,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 30`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 31`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
