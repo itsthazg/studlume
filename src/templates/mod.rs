@@ -157,6 +157,12 @@ pub const GRASS_NORMAL_PATH: &str = "textures/grass_normal.png";
 /// Checker prototype texture (8x8 dark-gray checks with tile seams,
 /// downscaled to 512 px) used for the Baseplate floor.
 pub const BASEPLATE_TEXTURE_PATH: &str = "textures/baseplate.png";
+
+/// Downloaded stylized prop scenes (FreeStylized royalty-free FBX packs
+/// converted to glTF with 512 px textures) scattered over Flat Terrain.
+pub const BARREL_MODEL_PATH: &str = "models/barrel/barrel.gltf";
+/// Stone bench prop scene; see [`BARREL_MODEL_PATH`].
+pub const BENCH_MODEL_PATH: &str = "models/bench/bench.gltf";
 const TREE_TRUNK_COLOR: Color = Color::srgb(0.42, 0.28, 0.16);
 const TREE_LEAVES_DARK_COLOR: Color = Color::srgb(0.16, 0.45, 0.20);
 const TREE_LEAVES_LIGHT_COLOR: Color = Color::srgb(0.24, 0.58, 0.25);
@@ -288,16 +294,22 @@ pub struct TemplateAssets {
     checkpoint_flag_materials: Vec<Handle<StandardMaterial>>,
     obby_pad_meshes: Vec<Handle<Mesh>>,
     obby_pad_materials: Vec<Handle<StandardMaterial>>,
+    barrel_scene: Handle<bevy::world_serialization::WorldAsset>,
+    bench_scene: Handle<bevy::world_serialization::WorldAsset>,
 }
 
 impl FromWorld for TemplateAssets {
     fn from_world(world: &mut World) -> Self {
-        let (grass_color, grass_normal, baseplate_texture) = {
+        let (grass_color, grass_normal, baseplate_texture, barrel_scene, bench_scene) = {
             let asset_server = world.resource::<AssetServer>();
             (
                 asset_server.load(GRASS_COLOR_PATH),
                 asset_server.load(GRASS_NORMAL_PATH),
                 asset_server.load(BASEPLATE_TEXTURE_PATH),
+                asset_server
+                    .load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(BARREL_MODEL_PATH)),
+                asset_server
+                    .load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(BENCH_MODEL_PATH)),
             )
         };
 
@@ -322,31 +334,15 @@ impl FromWorld for TemplateAssets {
             (
                 meshes.add(Cuboid::new(base_size.x, base_size.y, base_size.z)),
                 meshes.add(Cuboid::new(flat_size.x, flat_size.y, flat_size.z)),
-                meshes.add(Cuboid::new(
-                    TREE_TRUNK_SIZE.x,
+                meshes.add(tapered_trunk_mesh(
+                    TREE_TRUNK_SIZE.x * 0.5,
+                    TREE_TRUNK_SIZE.x * 0.27,
                     TREE_TRUNK_SIZE.y,
-                    TREE_TRUNK_SIZE.z,
                 )),
-                meshes.add(Cuboid::new(
-                    TREE_CANOPY_LOWER_SIZE.x,
-                    TREE_CANOPY_LOWER_SIZE.y,
-                    TREE_CANOPY_LOWER_SIZE.z,
-                )),
-                meshes.add(Cuboid::new(
-                    TREE_CANOPY_UPPER_SIZE.x,
-                    TREE_CANOPY_UPPER_SIZE.y,
-                    TREE_CANOPY_UPPER_SIZE.z,
-                )),
-                meshes.add(Cuboid::new(
-                    TREE_CANOPY_TOP_SIZE.x,
-                    TREE_CANOPY_TOP_SIZE.y,
-                    TREE_CANOPY_TOP_SIZE.z,
-                )),
-                meshes.add(Cuboid::new(
-                    ROCK_BASE_SIZE.x,
-                    ROCK_BASE_SIZE.y,
-                    ROCK_BASE_SIZE.z,
-                )),
+                meshes.add(displaced_blob_mesh(TREE_CANOPY_LOWER_SIZE * 0.5, 11, 0.16)),
+                meshes.add(displaced_blob_mesh(TREE_CANOPY_UPPER_SIZE * 0.5, 23, 0.16)),
+                meshes.add(displaced_blob_mesh(TREE_CANOPY_TOP_SIZE * 0.5, 37, 0.18)),
+                meshes.add(displaced_blob_mesh(ROCK_BASE_SIZE * 0.5, 7, 0.22)),
                 meshes.add(Cylinder::new(FLAG_POLE_RADIUS, FLAG_POLE_HEIGHT)),
                 meshes.add(Cuboid::new(
                     FLAG_BANNER_SIZE.x,
@@ -449,6 +445,8 @@ impl FromWorld for TemplateAssets {
             checkpoint_flag_materials,
             obby_pad_meshes,
             obby_pad_materials,
+            barrel_scene,
+            bench_scene,
         }
     }
 }
@@ -584,6 +582,28 @@ mod tests {
             b"\x89PNG\r\n\x1a\n",
             "baseplate texture is not a PNG"
         );
+    }
+
+    #[test]
+    fn bundled_prop_models_exist() {
+        // The downloaded glTF props must ship with their geometry buffers
+        // and textures, or the decor spawns invisible.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for path in [
+            BARREL_MODEL_PATH,
+            BENCH_MODEL_PATH,
+            "models/barrel/barrel.bin",
+            "models/bench/bench.bin",
+            "models/barrel/base_color.png",
+            "models/bench/base_color.png",
+        ] {
+            let file = root.join("assets").join(path);
+            assert!(
+                file.is_file(),
+                "missing bundled model asset: {}",
+                file.display()
+            );
+        }
     }
 
     #[test]

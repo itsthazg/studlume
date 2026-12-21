@@ -677,6 +677,18 @@ Important engineering decisions for `studlume`.
   procedural tinted grid for that template. Flat Terrain keeps the
   grass PBR maps. Release metadata bumps `versionCode` to 40
   (`versionName 0.1.0`).
+- v41 stylized models replace the cuboid vegetation/rocks: tree canopies
+  and rocks are now flat-shaded low-poly displaced spheres and trunks
+  are tapered 8-sided prisms (deterministic per-vertex jitter, same
+  sizes/colliders as before). Downloaded FreeStylized royalty-free
+  props (Barrel M3, Stone Bench 01; FBX converted to glTF off-device
+  with assimp, textures downscaled to 512 px and metallic/roughness
+  packed) are scattered deterministically over Flat Terrain via
+  `WorldAssetRoot` scenes with cuboid colliders sized from the measured
+  bounds. The site has no rigged character/tree models, so the R6
+  avatar (already corner-rounded) and the procedural trees/rocks stay;
+  props are the downloaded-model newcomers. Release metadata bumps
+  `versionCode` to 41 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -690,7 +702,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 40`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 41`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
