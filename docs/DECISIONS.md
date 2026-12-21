@@ -33,7 +33,10 @@ Important engineering decisions for `studlume`.
 
 - Cube R6 proportions: 4 studs wide, 5 studs tall, 1 stud deep, built
   from six boxed parts (head, torso, 2 arms, 2 legs) plus simple face
-  details.
+  details. The torso/head/limb visual meshes use
+  `rounded_cuboid_mesh` with a slight 0.035 m corner radius (subdivided
+  box projected onto the inner-box-plus-sphere shape, smooth normals);
+  eyes/mouth stay sharp cuboids and the physics collider is unchanged.
 - The physics root is a physics dynamic body with a cuboid collider sized to
   the full R6 box, locked rotations, zero friction and zero restitution.
   Movement uses velocity control (no forces), which gives crisp stops and starts.
@@ -653,7 +656,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 36`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 37`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

@@ -4,8 +4,9 @@ use avian3d::prelude::*;
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageSampler, ImageSamplerDescriptor},
+    mesh::Indices,
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    render::render_resource::{Extent3d, PrimitiveTopology, TextureDimension, TextureFormat},
     time::Virtual,
 };
 
@@ -186,6 +187,100 @@ const TORSO_COLOR: Color = Color::srgb(0.05, 0.36, 0.78);
 const LEG_COLOR: Color = Color::srgb(0.16, 0.58, 0.16);
 const FACE_COLOR: Color = Color::srgb(0.05, 0.05, 0.06);
 
+/// Corner radius of the character's body blocks, in meters (~1/8 stud):
+/// just enough to take the hard edge off the rectangles without changing
+/// the blocky R6 silhouette.
+pub const CHARACTER_CORNER_RADIUS: f32 = 0.035;
+
+/// Grid resolution per face edge of [`rounded_cuboid_mesh`].
+const ROUNDED_BOX_SEGMENTS: usize = 6;
+
+/// Build a box mesh of `size` with slightly rounded edges and corners.
+///
+/// A subdivided box whose surface vertices are pushed from the sharp box
+/// toward the nearest point of the inner (shrunk by `radius`) box plus a
+/// sphere of that radius around it: face interiors stay flat, edges
+/// become cylinders and corners become sphere patches. Normals follow the
+/// same offset direction, so the rounding shades smoothly. The radius is
+/// clamped to 45% of the smallest half-extent so thin parts stay valid.
+/// Only the visual mesh changes; collision remains a sharp cuboid.
+pub fn rounded_cuboid_mesh(size: Vec3, radius: f32) -> Mesh {
+    let half = size * 0.5;
+    let radius = radius.clamp(0.0, half.min_element() * 0.9);
+    let inner = half - Vec3::splat(radius);
+    let seg = ROUNDED_BOX_SEGMENTS;
+
+    // (axis, sign) per face as component arrays for (normal, u, v) with
+    // u x v == outward normal, keeping triangle winding counter-clockwise
+    // seen from outside.
+    let faces: [([i32; 3], [i32; 3], [i32; 3]); 6] = [
+        ([1, 0, 0], [0, 0, -1], [0, 1, 0]),  // +X
+        ([-1, 0, 0], [0, 0, 1], [0, 1, 0]),  // -X
+        ([0, 1, 0], [1, 0, 0], [0, 0, -1]),  // +Y
+        ([0, -1, 0], [1, 0, 0], [0, 0, 1]),  // -Y
+        ([0, 0, 1], [1, 0, 0], [0, 1, 0]),   // +Z
+        ([0, 0, -1], [-1, 0, 0], [0, 1, 0]), // -Z
+    ];
+
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    for (normal_dir, u_dir, v_dir) in faces {
+        let to_vec = |d: [i32; 3]| Vec3::new(d[0] as f32, d[1] as f32, d[2] as f32);
+        let normal_vec = to_vec(normal_dir);
+        let base = positions.len() as u32;
+        for iy in 0..=seg {
+            let tv = iy as f32 / seg as f32;
+            for ix in 0..=seg {
+                let tu = ix as f32 / seg as f32;
+                // Surface point: full extent along the normal axis, and
+                // the grid position along the two in-face axes.
+                let mut components = [0.0_f32; 3];
+                for axis in 0..3 {
+                    components[axis] = half[axis]
+                        * (normal_dir[axis] as f32
+                            + u_dir[axis] as f32 * (tu * 2.0 - 1.0)
+                            + v_dir[axis] as f32 * (tv * 2.0 - 1.0));
+                }
+                let point = Vec3::from_array(components);
+                let clamped = point.clamp(-inner, inner);
+                let offset = point - clamped;
+                let len = offset.length();
+                let (pos, normal) = if len > f32::EPSILON && radius > 0.0 {
+                    let dir = offset / len;
+                    (clamped + dir * radius, dir)
+                } else {
+                    (point, normal_vec)
+                };
+                positions.push(pos.to_array());
+                normals.push(normal.to_array());
+                uvs.push([tu, tv]);
+            }
+        }
+        for iy in 0..seg {
+            for ix in 0..seg {
+                let a = base + (iy * (seg + 1) + ix) as u32;
+                let b = a + 1;
+                let c = a + (seg + 1) as u32;
+                let d = c + 1;
+                indices.extend([a, b, c, b, d, c]);
+            }
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_indices(Indices::U32(indices));
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh
+}
+
 /// Spawn the local player just above the origin.
 fn spawn_player(
     mut commands: Commands,
@@ -220,9 +315,11 @@ fn spawn_player(
     let torso_size = studs3(2.0, 2.0, 1.0);
     let head_size = studs3(1.25, 1.0, 1.0);
     let limb_size = studs3(1.0, 2.0, 1.0);
-    let torso_mesh = meshes.add(Cuboid::new(torso_size.x, torso_size.y, torso_size.z));
-    let head_mesh = meshes.add(Cuboid::new(head_size.x, head_size.y, head_size.z));
-    let limb_mesh = meshes.add(Cuboid::new(limb_size.x, limb_size.y, limb_size.z));
+    // Body blocks get slightly rounded corners; the physics collider
+    // stays the sharp cuboid above.
+    let torso_mesh = meshes.add(rounded_cuboid_mesh(torso_size, CHARACTER_CORNER_RADIUS));
+    let head_mesh = meshes.add(rounded_cuboid_mesh(head_size, CHARACTER_CORNER_RADIUS));
+    let limb_mesh = meshes.add(rounded_cuboid_mesh(limb_size, CHARACTER_CORNER_RADIUS));
     let eye_mesh = meshes.add(Cuboid::new(studs(0.11), studs(0.16), studs(0.04)));
     let mouth_mesh = meshes.add(Cuboid::new(studs(0.38), studs(0.08), studs(0.04)));
 
@@ -645,6 +742,78 @@ mod tests {
         assert!((moved.x - 3.0).abs() < 1e-5);
         let arrived = approach(moved, target, 50.0);
         assert_eq!(arrived, target);
+    }
+
+    #[test]
+    fn rounded_cuboid_rounds_corners_within_bounds() {
+        use bevy::mesh::VertexAttributeValues;
+
+        let size = Vec3::new(2.0, 2.0, 1.0);
+        let half = size * 0.5;
+        let mesh = rounded_cuboid_mesh(size, 0.3);
+        let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(values)) => values.clone(),
+            other => panic!("expected Float32x3 positions, got {other:?}"),
+        };
+        // 6 faces of (6+1)^2 vertices.
+        assert_eq!(positions.len(), 6 * 7 * 7);
+        // Index count: 6 faces * 6*6 quads * 6 indices.
+        let index_count = match mesh.indices() {
+            Some(Indices::U32(values)) => values.len(),
+            other => panic!("expected U32 indices, got {other:?}"),
+        };
+        assert_eq!(index_count, 6 * 36 * 6);
+
+        let mut saw_rounded_corner = false;
+        let mut saw_flat_face = false;
+        for [x, y, z] in &positions {
+            assert!(x.is_finite() && y.is_finite() && z.is_finite());
+            assert!(x.abs() <= half.x + 1e-6);
+            assert!(y.abs() <= half.y + 1e-6);
+            assert!(z.abs() <= half.z + 1e-6);
+            // A sharp corner would sit exactly on all three bounds.
+            let on_all_bounds = (half.x - x.abs()).abs() < 1e-6
+                && (half.y - y.abs()).abs() < 1e-6
+                && (half.z - z.abs()).abs() < 1e-6;
+            assert!(!on_all_bounds, "sharp corner vertex survived rounding");
+            // Corner-sphere vertices are strictly inside every bound.
+            if x.abs() < half.x - 0.05 && y.abs() < half.y - 0.05 && z.abs() < half.z - 0.05 {
+                saw_rounded_corner = true;
+            }
+            // Face interiors stay on the box surface.
+            if (half.z - z.abs()).abs() < 1e-6 && x.abs() < 0.3 && y.abs() < 0.3 {
+                saw_flat_face = true;
+            }
+        }
+        assert!(saw_rounded_corner, "no rounded corner vertices found");
+        assert!(saw_flat_face, "flat face interiors must remain");
+
+        // Normals are unit length everywhere.
+        let normals = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+            Some(VertexAttributeValues::Float32x3(values)) => values.clone(),
+            other => panic!("expected Float32x3 normals, got {other:?}"),
+        };
+        assert_eq!(normals.len(), positions.len());
+        for n in &normals {
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            assert!((len - 1.0).abs() < 1e-5, "non-unit normal: {n:?}");
+        }
+    }
+
+    #[test]
+    fn rounded_cuboid_clamps_excessive_radius() {
+        use bevy::mesh::VertexAttributeValues;
+
+        // Radius larger than the part must clamp, not invert the box.
+        let mesh = rounded_cuboid_mesh(Vec3::new(2.0, 2.0, 1.0), 10.0);
+        let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(values)) => values.clone(),
+            other => panic!("expected Float32x3 positions, got {other:?}"),
+        };
+        for [x, y, z] in &positions {
+            assert!(x.is_finite() && y.is_finite() && z.is_finite());
+            assert!(x.abs() <= 1.0 + 1e-6 && y.abs() <= 1.0 + 1e-6 && z.abs() <= 0.5 + 1e-6);
+        }
     }
 
     #[test]
