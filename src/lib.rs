@@ -13,6 +13,7 @@
 
 pub mod camera;
 pub mod constants;
+pub mod fonts;
 pub mod input;
 pub mod lighting;
 pub mod loading;
@@ -535,6 +536,7 @@ pub fn main() {
             input::InputPlugin,
             ui::UiPlugin,
             loading::LoadingPlugin,
+            fonts::FontsPlugin,
         ))
         .add_systems(Startup, log_render_diagnostics)
         .add_systems(Last, log_startup_frames);

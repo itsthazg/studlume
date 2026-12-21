@@ -565,6 +565,19 @@ Important engineering decisions for `studlume`.
     shadow complaint could not be reproduced in Termux (no device or
     logcat), so the fixes above target the confirmed double-shadow defect,
     cascade texel size, and the audited GPU/CPU hot paths.
+- v32 font replacement: the engine's embedded default font (FiraMono) is
+  replaced by Baloo 2 for all UI text. The five static faces from the
+  supplied font folder (Regular/Medium/SemiBold/Bold/ExtraBold, family
+  "Baloo 2", Vietnamese coverage verified) are bundled under
+  `assets/fonts/` and loaded through the asset server into `AppFonts`
+  (`src/fonts.rs`, mirroring `BootLogoHandle`). Installing the loaded
+  Regular face into the default font slot (`AssetId::default()`) is the
+  engine-supported override, so every existing `TextFont` (all use the
+  default font source) renders in Baloo 2 with no call-site changes; a
+  failed load leaves the embedded font in place. The other weights stay
+  loaded in `AppFonts` for later per-weight use. This supersedes the
+  earlier "engine's built-in default font" notes. Release metadata bumps
+  `versionCode` to 32 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -578,7 +591,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 31`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 32`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

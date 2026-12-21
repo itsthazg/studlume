@@ -6,8 +6,9 @@ a 3D engine and a physics library (exact crates and versions are declared in Car
 
 Everything in the world is procedural: meshes are built from primitives,
 materials are solid colors or runtime-generated grid textures and skybox
-cubemaps, and the UI uses the engine's built-in font. No game files are
-bundled or downloaded; the only bundled assets are the boot artwork.
+cubemaps, and the UI uses the bundled Baloo 2 font (all five weights).
+No game files are bundled or downloaded; the only bundled assets are the
+boot artwork and the Baloo 2 fonts.
 
 ## Features
 
