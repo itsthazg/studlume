@@ -578,6 +578,21 @@ Important engineering decisions for `studlume`.
   loaded in `AppFonts` for later per-weight use. This supersedes the
   earlier "engine's built-in default font" notes. Release metadata bumps
   `versionCode` to 32 (`versionName 0.1.0`).
+- v33 correction of the v32 font install (device report: all text lost):
+  replacing the asset inside the default font slot does not work in Bevy
+  0.20.1. `load_font_assets_into_font_collection` registers faces keyed by
+  asset id and only processes ids it has not seen, so a clone inserted
+  under the already-registered default id is never registered; it also
+  carries an empty `alias`, and layout resolves handles through that
+  alias, so every default-sourced text node resolved to an empty family
+  and rendered nothing. The fix never touches the default slot:
+  `assign_app_font` rewrites every default-sourced `TextFont` to an
+  explicit `FontSource::Handle(AppFonts.regular)` once the face is loaded
+  and its alias is set (registration complete). Nodes spawned before
+  assignment keep rendering in the embedded font, so text is visible in
+  every state — explicit handle, embedded fallback, or failed load. Unit
+  tests cover default-source detection and the rewrite. Release metadata
+  bumps `versionCode` to 33 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -591,7 +606,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 32`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 33`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

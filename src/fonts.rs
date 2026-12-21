@@ -1,21 +1,32 @@
 //! App fonts: the Baloo 2 family replaces the engine's embedded default
 //! font (FiraMono) for all UI text.
 //!
-//! Bevy's default `TextFont` references the font asset at
-//! [`AssetId::default()`]. The engine fills that slot with its embedded
-//! font during plugin build (the `default_font` feature); loading a custom
-//! font into the same slot is the documented override. Once Baloo2-Regular
-//! is installed there, every existing text node renders in Baloo 2 without
+//! Every `TextFont` in the app uses the engine default font source (the
+//! font asset at [`AssetId::default()`]). [`assign_app_font`] rewrites
+//! those to an explicit handle of Baloo2-Regular once the face is loaded
+//! and registered, so all existing text renders in Baloo 2 without
 //! per-call-site changes. The other weights are loaded and kept alive in
-//! [`AppFonts`] so headings can adopt them later via
-//! `FontSource::Handle` without new asset plumbing.
+//! [`AppFonts`] so headings can adopt them later without new plumbing.
+//!
+//! Replacing the asset inside the default slot instead (the first v32
+//! approach) loses all text: the engine registers font faces into its
+//! collection keyed by asset id and only processes *new* ids, so a cloned
+//! face inserted under the already-registered default id is never
+//! registered, keeps an empty `alias`, and layout cannot resolve its
+//! family — glyphs silently vanish. Explicit handles avoid the slot
+//! entirely and the embedded font remains as a visible fallback for any
+//! text node spawned before assignment.
 //!
 //! Font files live in `assets/fonts/` (packaged into the APK like the boot
 //! artwork) and are loaded through the asset server, mirroring
 //! `BootLogoHandle`. They are the Baloo 2 faces from the project font
 //! folder: OFL-licensed, with Vietnamese subset coverage.
 
-use bevy::{asset::LoadState, prelude::*, text::Font};
+use bevy::{
+    asset::LoadState,
+    prelude::*,
+    text::{Font, FontSource},
+};
 
 /// Asset path of the default (Regular) Baloo 2 face.
 pub const FONT_REGULAR_PATH: &str = "fonts/Baloo2-Regular.ttf";
@@ -65,44 +76,54 @@ pub struct FontsPlugin;
 impl Plugin for FontsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AppFonts>()
-            .add_systems(Update, install_default_font);
+            .add_systems(Update, assign_app_font);
     }
 }
 
-/// Install Baloo2-Regular into the engine's default font slot
-/// (`AssetId::default()`) as soon as it has loaded, replacing the embedded
-/// FiraMono for every text node that uses the default font source. Runs
-/// until the asset loads (or fails, leaving the embedded font in place).
-fn install_default_font(
+/// Whether a font source is the engine default (handle at
+/// [`AssetId::default()`]), i.e. a `TextFont` that did not pick a face.
+fn is_default_font_source(source: &FontSource) -> bool {
+    matches!(source, FontSource::Handle(handle) if handle.id() == AssetId::default())
+}
+
+/// Point every default-sourced [`TextFont`] at Baloo2-Regular.
+///
+/// Runs every frame but is a no-op for already-assigned text: spawned nodes
+/// (HUD respawns, pause menu) start on the default source and are picked
+/// up here within a frame, rendering in the embedded font until then.
+/// Assignment waits until the Regular face is loaded *and* registered
+/// (its collection alias is set by the text plugin), because layout
+/// resolves handles through that alias — assigning earlier would resolve
+/// to an empty family name and render nothing. A failed load likewise
+/// never assigns, leaving the embedded font visible as fallback.
+#[allow(clippy::too_many_arguments)]
+fn assign_app_font(
     app_fonts: Res<AppFonts>,
     asset_server: Res<AssetServer>,
-    mut fonts: ResMut<Assets<Font>>,
-    mut done: Local<bool>,
+    fonts: Res<Assets<Font>>,
+    mut text_fonts: Query<&mut TextFont>,
+    mut logged_failure: Local<bool>,
 ) {
-    if *done {
+    let regular_ready = fonts
+        .get(&app_fonts.regular)
+        .is_some_and(|font| !font.alias.is_empty());
+    if !regular_ready {
+        if !*logged_failure
+            && matches!(
+                asset_server.get_load_state(app_fonts.regular.id()),
+                Some(LoadState::Failed(_))
+            )
+        {
+            crate::log_milestone("RENDER baloo2 load failed; keeping engine default font");
+            *logged_failure = true;
+        }
         return;
     }
-    if let Some(regular) = fonts.get(&app_fonts.regular).cloned() {
-        replace_default_font(&mut fonts, regular);
-        crate::log_milestone("RENDER baloo2 installed as default font");
-        *done = true;
-        return;
+    for mut text_font in &mut text_fonts {
+        if is_default_font_source(&text_font.font) {
+            text_font.font = FontSource::Handle(app_fonts.regular.clone());
+        }
     }
-    if matches!(
-        asset_server.get_load_state(app_fonts.regular.id()),
-        Some(LoadState::Failed(_))
-    ) {
-        crate::log_milestone("RENDER baloo2 load failed; keeping engine default font");
-        *done = true;
-    }
-}
-
-/// Replace the asset in the engine's default font slot with `regular`.
-/// Every `TextFont` using the default font source reads from this slot.
-fn replace_default_font(fonts: &mut Assets<Font>, regular: Font) {
-    fonts
-        .insert(AssetId::default(), regular)
-        .expect("default font slot accepts the Baloo 2 Regular face");
 }
 
 #[cfg(test)]
@@ -136,18 +157,87 @@ mod tests {
     }
 
     #[test]
-    fn regular_face_installs_into_default_slot() {
+    fn default_font_source_detection() {
+        // The engine default is a handle at AssetId::default().
+        assert!(is_default_font_source(&FontSource::Handle(
+            Handle::default()
+        )));
+        assert!(is_default_font_source(&FontSource::default()));
+        // An explicitly added face is not the default.
+        let mut world = World::new();
+        world.init_resource::<Assets<Font>>();
+        let other = world
+            .resource_mut::<Assets<Font>>()
+            .add(Font::from_bytes(Vec::new()));
+        assert!(!is_default_font_source(&FontSource::Handle(other)));
+        assert!(!is_default_font_source(&FontSource::family("Baloo 2")));
+    }
+
+    #[test]
+    fn assign_app_font_system_initializes() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = App::new();
+        app.add_plugins(bevy::asset::AssetPlugin::default());
+        app.init_resource::<Assets<Font>>()
+            .insert_resource(AppFonts {
+                regular: Handle::default(),
+                medium: Handle::default(),
+                semibold: Handle::default(),
+                bold: Handle::default(),
+                extrabold: Handle::default(),
+            });
+        app.world_mut()
+            .run_system_once(assign_app_font)
+            .expect("assign_app_font system should initialize");
+    }
+
+    #[test]
+    fn assign_app_font_rewrites_default_text_font() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        // A registered Baloo2-Regular (alias set, as the text plugin leaves
+        // it) plus one default-sourced TextFont: after the system runs the
+        // text font must point at the Regular face, never at the default
+        // slot.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let bytes = std::fs::read(root.join("assets").join(FONT_REGULAR_PATH))
             .expect("Baloo2-Regular readable");
-        let mut world = World::new();
-        world.init_resource::<Assets<Font>>();
-        let mut fonts = world.resource_mut::<Assets<Font>>();
-        assert!(fonts.get(AssetId::default()).is_none());
-        replace_default_font(&mut fonts, Font::from_bytes(bytes));
-        assert!(
-            fonts.get(AssetId::<Font>::default()).is_some(),
-            "default font slot must hold Baloo2-Regular after install"
+
+        let mut app = App::new();
+        app.add_plugins(bevy::asset::AssetPlugin::default());
+        app.init_resource::<Assets<Font>>();
+        let regular = {
+            let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
+            let handle = fonts.add(Font::from_bytes(bytes));
+            let alias = format!("asset_id:{:?}", handle.id());
+            fonts
+                .get_mut(handle.id())
+                .expect("regular face present")
+                .alias = alias;
+            handle
+        };
+        app.world_mut().insert_resource(AppFonts {
+            regular: regular.clone(),
+            medium: Handle::default(),
+            semibold: Handle::default(),
+            bold: Handle::default(),
+            extrabold: Handle::default(),
+        });
+        let entity = app.world_mut().spawn(TextFont::default()).id();
+
+        app.world_mut()
+            .run_system_once(assign_app_font)
+            .expect("assign_app_font system should run");
+
+        let text_font = app
+            .world()
+            .get::<TextFont>(entity)
+            .expect("text font present");
+        assert_eq!(
+            text_font.font,
+            FontSource::Handle(regular),
+            "default-sourced text must be reassigned to Baloo2-Regular"
         );
     }
 }
