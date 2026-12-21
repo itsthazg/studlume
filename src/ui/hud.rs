@@ -135,14 +135,14 @@ fn menu_button() -> impl Bundle {
         PauseAction::OpenMenu,
         colors,
         Node {
-            width: px(34),
-            height: px(34),
+            width: px(38),
+            height: px(38),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             row_gap: px(4),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(10)),
+            border_radius: BorderRadius::all(px(12)),
             ..default()
         },
         BackgroundColor(colors.normal),
@@ -179,7 +179,7 @@ fn top_bar(title: String) -> impl Bundle {
                     align_items: AlignItems::Center,
                     column_gap: px(10),
                     border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(13)),
+                    border_radius: BorderRadius::all(px(16)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
@@ -211,13 +211,13 @@ fn top_bar(title: String) -> impl Bundle {
 
 fn hud_pill() -> Node {
     Node {
-        height: px(32),
-        padding: UiRect::horizontal(px(10)),
+        height: px(36),
+        padding: UiRect::horizontal(px(12)),
         flex_direction: FlexDirection::Row,
         align_items: AlignItems::Center,
         column_gap: px(6),
         border: UiRect::all(px(1)),
-        border_radius: BorderRadius::all(px(11)),
+        border_radius: BorderRadius::all(px(16)),
         ..default()
     }
 }
@@ -285,10 +285,10 @@ fn chat_box() -> impl Bundle {
             top: px(TOP_BAR_HEIGHT + 6.0),
             width: px(240),
             max_width: percent(46),
-            padding: UiRect::axes(px(10), px(6)),
+            padding: UiRect::axes(px(12), px(8)),
             flex_direction: FlexDirection::Column,
             row_gap: px(2),
-            border_radius: BorderRadius::all(px(10)),
+            border_radius: BorderRadius::all(px(14)),
             ..default()
         },
         BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.34)),
@@ -341,7 +341,7 @@ fn bottom_dock() -> impl Bundle {
             align_items: AlignItems::Center,
             row_gap: px(6),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(14)),
+            border_radius: BorderRadius::all(px(18)),
             ..default()
         },
         BackgroundColor(COLOR_PANEL),
@@ -379,7 +379,7 @@ fn health_row() -> impl Bundle {
                 Pickable::IGNORE,
                 Node {
                     flex_grow: 1.0,
-                    height: px(8),
+                    height: px(10),
                     border_radius: BorderRadius::MAX,
                     overflow: Overflow::clip(),
                     ..default()
@@ -451,7 +451,7 @@ fn hotbar_slot(index: usize) -> impl Bundle {
             justify_content: JustifyContent::Center,
             row_gap: px(4),
             border: UiRect::all(px(2)),
-            border_radius: BorderRadius::all(px(10)),
+            border_radius: BorderRadius::all(px(14)),
             ..default()
         },
         BackgroundColor(colors.normal),
@@ -462,7 +462,7 @@ fn hotbar_slot(index: usize) -> impl Bundle {
                 Node {
                     width: px(22),
                     height: px(22),
-                    border_radius: BorderRadius::all(px(5)),
+                    border_radius: BorderRadius::all(px(7)),
                     ..default()
                 },
                 BackgroundColor(item.color),

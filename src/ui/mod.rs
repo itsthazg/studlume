@@ -345,7 +345,12 @@ impl Plugin for UiPlugin {
                         hud::update_top_bar_title,
                     )
                         .in_set(GameSet::Ui),
-                    (pause::update_pause_values, pause::sync_pause_tabs)
+                    (
+                        pause::update_pause_values,
+                        pause::sync_pause_tabs,
+                        pause::animate_pause_panel,
+                        pause::animate_tab_pages,
+                    )
                         .in_set(GameSet::Ui)
                         .run_if(in_state(AppState::Paused)),
                 ),

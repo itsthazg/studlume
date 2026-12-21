@@ -14,9 +14,12 @@
 use bevy::{
     picking::{Pickable, hover::Hovered},
     prelude::*,
+    time::Real,
     ui_widgets::{Activate, ActivateOnPress, Button},
     window::PrimaryWindow,
 };
+
+use crate::loading::{ease_out_back, ease_out_cubic};
 
 use crate::{
     AppState,
@@ -49,6 +52,10 @@ pub enum PauseTab {
 #[derive(Component, Debug)]
 pub(super) struct PauseTabButton(PauseTab);
 
+/// Marker for the pause panel, animated in with a scale pop on open.
+#[derive(Component, Debug)]
+pub(super) struct PausePanel;
+
 /// Marker for a pause-menu page controlled by the tab bar.
 #[derive(Component, Debug)]
 pub(super) struct PauseTabContent(PauseTab);
@@ -65,19 +72,21 @@ pub enum PauseValueLabel {
     InvertY,
 }
 
-const COLOR_MENU_PANEL: Color = Color::srgba(0.07, 0.08, 0.12, 0.98);
-const COLOR_MENU_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
+const COLOR_MENU_PANEL: Color = Color::srgba(0.08, 0.10, 0.15, 0.97);
+const COLOR_MENU_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const COLOR_SECTION_TITLE: Color = Color::srgba(0.86, 0.89, 0.96, 0.55);
 const COLOR_HINT: Color = Color::srgba(0.86, 0.89, 0.96, 0.5);
-const COLOR_ACCENT: Color = Color::srgb(0.32, 0.82, 1.0);
+/// Brand accent (warm orange against the slate panel): primary actions,
+/// selected tab, and setting values.
+const COLOR_ACCENT: Color = Color::srgb(0.98, 0.50, 0.14);
 
 const PRIMARY_BUTTON: ButtonColors = ButtonColors::simple(
-    Color::srgb(0.17, 0.47, 0.92),
-    Color::srgb(0.25, 0.56, 1.0),
-    Color::srgb(0.13, 0.37, 0.76),
-    Color::srgba(1.0, 1.0, 1.0, 0.16),
-    Color::srgba(1.0, 1.0, 1.0, 0.34),
-    Color::srgba(1.0, 1.0, 1.0, 0.22),
+    Color::srgb(0.92, 0.42, 0.08),
+    Color::srgb(1.0, 0.52, 0.14),
+    Color::srgb(0.78, 0.34, 0.06),
+    Color::srgba(1.0, 1.0, 1.0, 0.20),
+    Color::srgba(1.0, 1.0, 1.0, 0.38),
+    Color::srgba(1.0, 1.0, 1.0, 0.26),
 );
 
 const SECONDARY_BUTTON: ButtonColors = ButtonColors::simple(
@@ -93,11 +102,11 @@ const TAB_BUTTON: ButtonColors = ButtonColors::selectable(
     Color::srgba(1.0, 1.0, 1.0, 0.06),
     Color::srgba(1.0, 1.0, 1.0, 0.14),
     Color::srgba(1.0, 1.0, 1.0, 0.2),
-    Color::srgba(0.16, 0.42, 0.82, 0.92),
+    Color::srgb(0.92, 0.42, 0.08),
     Color::srgba(1.0, 1.0, 1.0, 0.08),
     Color::srgba(1.0, 1.0, 1.0, 0.22),
     Color::srgba(1.0, 1.0, 1.0, 0.3),
-    Color::srgb(0.48, 0.72, 1.0),
+    Color::srgb(1.0, 0.72, 0.45),
 );
 
 const DANGER_BUTTON: ButtonColors = ButtonColors::simple(
@@ -170,6 +179,13 @@ pub fn spawn_pause_menu(
         .single()
         .map(|window| window.width())
         .unwrap_or(1280.0);
+    let window_height = windows
+        .single()
+        .map(|window| window.height())
+        .unwrap_or(720.0);
+    // Short landscape screens get slightly shorter setting rows so the
+    // whole Settings page fits the panel instead of clipping its tail.
+    let compact = window_height < 400.0;
     let two_columns = pause_menu_two_columns(window_width);
     let values = PauseValues::read(&lighting, &camera_settings, &graphics_api);
     let current_id = current.0;
@@ -193,6 +209,7 @@ pub fn spawn_pause_menu(
         .with_children(|root| {
             root.spawn((
                 Name::new("Pause Panel"),
+                PausePanel,
                 Pickable::IGNORE,
                 BoxShadow::new(
                     Color::srgba(0.0, 0.0, 0.0, 0.6),
@@ -204,13 +221,13 @@ pub fn spawn_pause_menu(
                 Node {
                     width: percent(if two_columns { 92.0 } else { 88.0 }),
                     max_width: px(if two_columns { 680.0 } else { 400.0 }),
-                    max_height: percent(94.0),
+                    max_height: percent(96.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
-                    row_gap: px(8),
-                    padding: UiRect::all(px(16)),
+                    row_gap: px(6),
+                    padding: UiRect::all(px(14)),
                     border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(18)),
+                    border_radius: BorderRadius::all(px(24)),
                     overflow: Overflow::clip(),
                     ..default()
                 },
@@ -225,16 +242,16 @@ pub fn spawn_pause_menu(
                         Pickable::IGNORE,
                         Node {
                             width: percent(100),
-                            height: px(34),
+                            height: px(42),
                             flex_direction: FlexDirection::Row,
                             column_gap: px(6),
                             ..default()
                         },
                     ))
                     .with_children(|bar| {
-                        spawn_tab_button(bar, PauseTab::Actions, "PLAY", active);
-                        spawn_tab_button(bar, PauseTab::Worlds, "WORLDS", active);
-                        spawn_tab_button(bar, PauseTab::Settings, "SETTINGS", active);
+                        spawn_tab_button(bar, PauseTab::Actions, "Play", active);
+                        spawn_tab_button(bar, PauseTab::Worlds, "Worlds", active);
+                        spawn_tab_button(bar, PauseTab::Settings, "Settings", active);
                     });
                 panel
                     .spawn((
@@ -272,17 +289,17 @@ pub fn spawn_pause_menu(
                                 if two_columns {
                                     page.spawn((Pickable::IGNORE, column_node())).with_children(
                                         |left| {
-                                            spawn_lighting_section(left, &values);
+                                            spawn_lighting_section(left, &values, compact);
                                         },
                                     );
                                     page.spawn((Pickable::IGNORE, column_node())).with_children(
                                         |right| {
-                                            spawn_controls_section(right, &values);
+                                            spawn_controls_section(right, &values, compact);
                                         },
                                     );
                                 } else {
-                                    spawn_lighting_section(page, &values);
-                                    spawn_controls_section(page, &values);
+                                    spawn_lighting_section(page, &values, compact);
+                                    spawn_controls_section(page, &values, compact);
                                 }
                             });
                     });
@@ -308,16 +325,16 @@ fn spawn_tab_button(
         Node {
             flex_grow: 1.0,
             flex_basis: px(0),
-            height: px(34),
+            height: px(42),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(9)),
+            border_radius: BorderRadius::all(px(12)),
             ..default()
         },
         BackgroundColor(colors.normal),
         BorderColor::all(colors.border_normal),
-        children![(text_node(label, 11.5, COLOR_TEXT))],
+        children![(text_node(label, 13.0, COLOR_TEXT))],
     ));
     if tab == active {
         button.insert(ButtonSelected);
@@ -384,6 +401,63 @@ pub(super) fn on_pause_tab_activate(
     }
 }
 
+/// Panel entrance scale over the first 280 ms after the menu spawns:
+/// starts slightly small, overshoots a touch (ease-out-back "pop"),
+/// settles at exactly 1.0.
+pub fn pause_panel_scale(elapsed: f32) -> f32 {
+    let p = (elapsed / 0.28).clamp(0.0, 1.0);
+    0.92 + 0.08 * ease_out_back(p)
+}
+
+/// Horizontal slide offset for a tab page right after switching to it:
+/// starts 16 px to the right and eases to 0 over 220 ms.
+pub fn tab_slide_offset(elapsed_after_switch: f32) -> f32 {
+    16.0 * (1.0 - ease_out_cubic((elapsed_after_switch / 0.22).clamp(0.0, 1.0)))
+}
+
+/// Pop the panel in whenever it is (re)spawned.
+pub(super) fn animate_pause_panel(
+    time: Res<Time<Real>>,
+    mut panels: Query<&mut UiTransform, With<PausePanel>>,
+    added: Query<(), Added<PausePanel>>,
+    mut elapsed: Local<f32>,
+) {
+    if added.iter().next().is_some() {
+        *elapsed = 0.0;
+    }
+    *elapsed += time.delta_secs();
+    let scale = Vec2::splat(pause_panel_scale(*elapsed));
+    for mut transform in &mut panels {
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
+    }
+}
+
+/// Slide the newly selected tab page in from the right.
+pub(super) fn animate_tab_pages(
+    time: Res<Time<Real>>,
+    tab: Res<PauseTab>,
+    mut pages: Query<(&PauseTabContent, &mut UiTransform)>,
+    mut elapsed: Local<f32>,
+) {
+    if tab.is_changed() {
+        *elapsed = 0.0;
+    }
+    *elapsed += time.delta_secs();
+    let offset = tab_slide_offset(*elapsed);
+    for (content, mut transform) in &mut pages {
+        let target = if content.0 == *tab {
+            Val2::px(offset, 0.0)
+        } else {
+            Val2::ZERO
+        };
+        if transform.translation != target {
+            transform.translation = target;
+        }
+    }
+}
+
 /// Open the pause menu on the first page every time.
 pub(super) fn reset_pause_tab(mut tab: ResMut<PauseTab>) {
     if *tab != PauseTab::default() {
@@ -432,29 +506,27 @@ fn menu_header() -> impl Bundle {
                     row_gap: px(2),
                     ..default()
                 },
-                children![
-                    (
-                        Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: px(8),
-                            ..default()
-                        },
-                        children![
-                            (
-                                Node {
-                                    width: px(9),
-                                    height: px(9),
-                                    border_radius: BorderRadius::MAX,
-                                    ..default()
-                                },
-                                BackgroundColor(COLOR_ACCENT),
-                            ),
-                            text_node("StudLume", 26.0, COLOR_TEXT),
-                        ],
-                    ),
-                    text_node("Game Paused", 12.0, COLOR_TEXT_DIM),
-                ],
+                children![(
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: px(8),
+                        ..default()
+                    },
+                    children![
+                        (
+                            Node {
+                                width: px(10),
+                                height: px(10),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            BackgroundColor(COLOR_ACCENT),
+                        ),
+                        text_node("StudLume", 22.0, COLOR_TEXT),
+                        text_node("Paused", 12.0, COLOR_TEXT_DIM),
+                    ],
+                ),],
             ),
             text_node(concat!("v", env!("CARGO_PKG_VERSION")), 10.0, COLOR_HINT),
         ],
@@ -521,12 +593,12 @@ fn spawn_world_button(
             flex_grow: 1.0,
             flex_basis: px(0),
             min_width: px(0),
-            height: px(38),
+            height: px(44),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             padding: UiRect::horizontal(px(4)),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(9)),
+            border_radius: BorderRadius::all(px(12)),
             ..default()
         },
         BackgroundColor(background),
@@ -538,53 +610,62 @@ fn spawn_world_button(
     }
 }
 
-fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValues) {
-    parent.spawn(section_header("LIGHTING"));
+fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValues, compact: bool) {
+    let row_height = if compact { 38.0 } else { 44.0 };
+    parent.spawn(section_header("GRAPHICS"));
     parent.spawn(setting_button(
         "Quality",
         PauseValueLabel::Quality,
         values.quality.to_owned(),
         PauseAction::CycleQuality,
-    ));
-    parent.spawn(setting_button(
-        "Time of Day",
-        PauseValueLabel::Time,
-        values.time.clone(),
-        PauseAction::CycleTime,
-    ));
-    parent.spawn(setting_button(
-        "Day/Night Cycle",
-        PauseValueLabel::DayCycle,
-        values.day_cycle.to_owned(),
-        PauseAction::ToggleDayCycle,
+        row_height,
     ));
     parent.spawn(setting_button(
         "Tone Mapping",
         PauseValueLabel::ToneMapping,
         values.tone_mapping.to_owned(),
         PauseAction::CycleToneMapping,
+        row_height,
     ));
     parent.spawn(setting_button(
         "Graphics API",
         PauseValueLabel::GraphicsApi,
         values.graphics_api.clone(),
         PauseAction::CycleGraphicsApi,
+        row_height,
     ));
 }
 
-fn spawn_controls_section(parent: &mut ChildSpawnerCommands, values: &PauseValues) {
-    parent.spawn(section_header("CONTROLS"));
+fn spawn_controls_section(parent: &mut ChildSpawnerCommands, values: &PauseValues, compact: bool) {
+    let row_height = if compact { 38.0 } else { 44.0 };
+    parent.spawn(section_header("WORLD & CONTROLS"));
+    parent.spawn(setting_button(
+        "Time of Day",
+        PauseValueLabel::Time,
+        values.time.clone(),
+        PauseAction::CycleTime,
+        row_height,
+    ));
+    parent.spawn(setting_button(
+        "Day/Night Cycle",
+        PauseValueLabel::DayCycle,
+        values.day_cycle.to_owned(),
+        PauseAction::ToggleDayCycle,
+        row_height,
+    ));
     parent.spawn(setting_button(
         "Camera Sensitivity",
         PauseValueLabel::Sensitivity,
         values.sensitivity.clone(),
         PauseAction::CycleSensitivity,
+        row_height,
     ));
     parent.spawn(setting_button(
         "Invert Y",
         PauseValueLabel::InvertY,
         values.invert_y.to_owned(),
         PauseAction::ToggleInvertY,
+        row_height,
     ));
 }
 
@@ -597,11 +678,11 @@ fn action_button(label: &'static str, action: PauseAction, colors: ButtonColors)
         colors,
         Node {
             width: percent(100),
-            height: px(40),
+            height: px(48),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(10)),
+            border_radius: BorderRadius::all(px(14)),
             ..default()
         },
         BackgroundColor(colors.normal),
@@ -627,6 +708,7 @@ fn setting_button(
     value_label: PauseValueLabel,
     initial_value: String,
     action: PauseAction,
+    row_height: f32,
 ) -> impl Bundle {
     let colors = SECONDARY_BUTTON;
     (
@@ -637,20 +719,20 @@ fn setting_button(
         colors,
         Node {
             width: percent(100),
-            height: px(34),
+            height: px(row_height),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::SpaceBetween,
-            padding: UiRect::axes(px(12), px(0)),
+            padding: UiRect::axes(px(14), px(0)),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(9)),
+            border_radius: BorderRadius::all(px(12)),
             ..default()
         },
         BackgroundColor(colors.normal),
         BorderColor::all(colors.border_normal),
         children![
-            text_node(label, 13.0, COLOR_TEXT),
-            (value_label, text_node(initial_value, 13.0, COLOR_TEXT_DIM)),
+            text_node(label, 14.0, COLOR_TEXT),
+            (value_label, text_node(initial_value, 14.0, COLOR_ACCENT)),
         ],
     )
 }
@@ -715,6 +797,22 @@ pub fn update_pause_values(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_motion_curves_pop_and_settle() {
+        // Panel pop: starts small, overshoots past 1.0, settles at 1.0.
+        assert!((pause_panel_scale(0.0) - 0.92).abs() < 1e-6);
+        assert!(pause_panel_scale(0.2) > 1.0, "panel pop must overshoot");
+        assert_eq!(pause_panel_scale(0.28), 1.0);
+        assert_eq!(pause_panel_scale(2.0), 1.0);
+
+        // Tab slide: starts offset, eases to zero and stays there.
+        assert_eq!(tab_slide_offset(0.0), 16.0);
+        let mid = tab_slide_offset(0.11);
+        assert!(mid > 0.0 && mid < 16.0);
+        assert_eq!(tab_slide_offset(0.22), 0.0);
+        assert_eq!(tab_slide_offset(5.0), 0.0);
+    }
 
     #[test]
     fn pause_layout_switches_at_wide_widths() {

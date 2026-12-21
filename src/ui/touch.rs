@@ -22,19 +22,19 @@ pub(super) struct TouchJoystickKnob;
 #[derive(Component, Debug)]
 pub(super) struct TouchJumpButton;
 
-const JOYSTICK_BASE_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.06);
-const JOYSTICK_BASE_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.2);
-const JOYSTICK_KNOB_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.3);
-const JUMP_BUTTON_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.1);
-const JUMP_BUTTON_HELD_COLOR: Color = Color::srgba(1.0, 0.85, 0.3, 0.32);
-const JUMP_BUTTON_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.3);
-const JUMP_LABEL_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.88);
+const JOYSTICK_BASE_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.1);
+const JOYSTICK_BASE_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.32);
+const JOYSTICK_KNOB_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.38);
+const JUMP_BUTTON_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
+const JUMP_BUTTON_HELD_COLOR: Color = Color::srgba(1.0, 0.85, 0.3, 0.38);
+const JUMP_BUTTON_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.42);
+const JUMP_LABEL_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.92);
 
 fn circle_node() -> Node {
     Node {
         position_type: PositionType::Absolute,
         border_radius: BorderRadius::MAX,
-        border: UiRect::all(px(2)),
+        border: UiRect::all(px(3)),
         ..default()
     }
 }
