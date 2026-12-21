@@ -736,6 +736,7 @@ mod tests {
             world.insert_resource(TemplateRegistry::default());
             world.insert_resource(CurrentTemplate(TemplateId::Baseplate));
             world.insert_resource(PauseTab::default());
+            world.insert_resource(crate::GraphicsApiSetting { preference: None });
             world.spawn((
                 Window {
                     resolution: bevy::window::WindowResolution::new(width, 800),
