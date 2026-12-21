@@ -668,6 +668,15 @@ Important engineering decisions for `studlume`.
   from the right (220 ms ease-out). HUD pills/hotbar/chat get the same
   larger radii and the touch overlay gets higher-contrast fills/borders.
   Release metadata bumps `versionCode` to 39 (`versionName 0.1.0`).
+- v40 baseplate prototype texture: the supplied
+  `/sdcard/project/prototype.png` (1024x1024 dark-gray 8x8 checker with
+  tile seams, seamlessly tileable) is bundled downscaled to 512 px as
+  `assets/textures/baseplate.png` and used for the Baseplate floor with
+  a white base color at the usual 8-stud tiling (each texture repeat
+  covers 8 studs, so checks land at 1-stud scale), replacing the
+  procedural tinted grid for that template. Flat Terrain keeps the
+  grass PBR maps. Release metadata bumps `versionCode` to 40
+  (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -681,7 +690,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 39`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 40`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

@@ -154,7 +154,9 @@ pub const GRASS_COLOR_PATH: &str = "textures/grass_color.png";
 /// OpenGL-convention normal map matching [`GRASS_COLOR_PATH`].
 pub const GRASS_NORMAL_PATH: &str = "textures/grass_normal.png";
 
-const BASEPLATE_COLOR: Color = Color::srgb(0.42, 0.44, 0.48);
+/// Checker prototype texture (8x8 dark-gray checks with tile seams,
+/// downscaled to 512 px) used for the Baseplate floor.
+pub const BASEPLATE_TEXTURE_PATH: &str = "textures/baseplate.png";
 const TREE_TRUNK_COLOR: Color = Color::srgb(0.42, 0.28, 0.16);
 const TREE_LEAVES_DARK_COLOR: Color = Color::srgb(0.16, 0.45, 0.20);
 const TREE_LEAVES_LIGHT_COLOR: Color = Color::srgb(0.24, 0.58, 0.25);
@@ -290,16 +292,13 @@ pub struct TemplateAssets {
 
 impl FromWorld for TemplateAssets {
     fn from_world(world: &mut World) -> Self {
-        let (grass_color, grass_normal) = {
+        let (grass_color, grass_normal, baseplate_texture) = {
             let asset_server = world.resource::<AssetServer>();
             (
                 asset_server.load(GRASS_COLOR_PATH),
                 asset_server.load(GRASS_NORMAL_PATH),
+                asset_server.load(BASEPLATE_TEXTURE_PATH),
             )
-        };
-        let grid_texture = {
-            let mut images = world.resource_mut::<Assets<Image>>();
-            build_grid_texture(&mut images)
         };
 
         let base_size = baseplate_size();
@@ -380,15 +379,17 @@ impl FromWorld for TemplateAssets {
             obby_pad_materials,
         ) = {
             let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+            // Prototype checker texture as-is (white base): the painted
+            // grays set the floor tone, repeated at the usual 8-stud tile.
             let baseplate_material = grid_material(
                 &mut materials,
-                grid_texture.clone(),
+                baseplate_texture,
                 Vec3::new(
                     BASEPLATE_WIDTH_STUDS,
                     BASEPLATE_HEIGHT_STUDS,
                     BASEPLATE_DEPTH_STUDS,
                 ),
-                BASEPLATE_COLOR,
+                Color::WHITE,
             );
             let flat_terrain_material = grass_material(
                 &mut materials,
@@ -567,6 +568,23 @@ fn check_kill_plane(
 mod tests {
     use super::*;
     use crate::player::player_spawn_position;
+
+    #[test]
+    fn bundled_baseplate_texture_exists() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let file = root.join("assets").join(BASEPLATE_TEXTURE_PATH);
+        assert!(
+            file.is_file(),
+            "missing bundled texture: {}",
+            file.display()
+        );
+        let header = std::fs::read(&file).expect("texture readable");
+        assert_eq!(
+            &header[..8],
+            b"\x89PNG\r\n\x1a\n",
+            "baseplate texture is not a PNG"
+        );
+    }
 
     #[test]
     fn bundled_grass_textures_exist() {
