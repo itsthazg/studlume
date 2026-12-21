@@ -613,6 +613,26 @@ Important engineering decisions for `studlume`.
     noon extinction ~0.0017/m still keeps >85% background on the worst
     ray), jitter 0.5 -> 0.25 for crisper shafts. Release metadata bumps
     `versionCode` to 34 (`versionName 0.1.0`).
+- v35 painted skies/textures from freestylized.com (user-supplied source):
+  - Downloads (royalty-free license per the asset pages, free for
+    commercial and non-commercial use): Skybox 05 (sunny morning),
+    Skybox 81 (golden hour) and Skybox 85 (night) 2K packs, plus the
+    Grass 01 1K PBR set. The sky pages note generation disclosure
+    ("Gen AI used combined with Traditional Painting Methods... For
+    reference only"); the stated license is royalty-free either way.
+  - The 2048x1024 equirect skies are converted offline to stacked
+    cubemap PNGs (512 px faces, order +X,-X,+Y,-Y,+Z,-Z, sampled with the
+    same `cubemap_direction` convention as the procedural sky) under
+    `assets/skybox/{day,dusk,night}.png`; grass color/normal maps are
+    downscaled to 512 px under `assets/textures/`.
+  - `apply_lighting` picks the painted cubemap for the current
+    `SkyPhase` (night >= 0.5, else twilight >= 0.4, else day) once
+    `install_free_skies` has converted the loaded asset; phases whose
+    painted sky is missing/malformed keep the procedural sky, and the
+    procedural rebuild is skipped entirely while a painted sky is in
+    use. Flat Terrain's floor uses the grass PBR maps (white base color,
+    same 8-stud tiling); Baseplate keeps the procedural stud grid.
+  - Release metadata bumps `versionCode` to 35 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -626,7 +646,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 34`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 35`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

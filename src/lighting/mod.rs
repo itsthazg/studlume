@@ -499,6 +499,29 @@ pub fn sun_shadows_enabled(day: f32) -> bool {
     day > 0.01
 }
 
+/// Which painted sky (FreeStylized cubemap) matches the time of day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkyPhase {
+    /// Clear daytime sky.
+    Day,
+    /// Golden-hour / twilight sky.
+    Dusk,
+    /// Night sky.
+    Night,
+}
+
+/// Select the sky phase for the current day/twilight/night factors.
+/// Night wins first, then twilight, otherwise day.
+pub fn sky_phase(params: &SkyParams) -> SkyPhase {
+    if params.night >= 0.5 {
+        SkyPhase::Night
+    } else if params.twilight >= 0.4 {
+        SkyPhase::Dusk
+    } else {
+        SkyPhase::Day
+    }
+}
+
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [
         a[0] + (b[0] - a[0]) * t,
@@ -1014,6 +1037,123 @@ struct SkyImage {
 #[derive(Resource, Debug, Default, Clone, Copy)]
 struct CurrentSky(SkyParams);
 
+/// Asset paths of the painted FreeStylized skybox cubemaps (stacked
+/// `width x 6*width` PNGs in cubemap face order +X,-X,+Y,-Y,+Z,-Z),
+/// converted from the royalty-free 2K packs on freestylized.com.
+/// Painted skies replace the blurry low-resolution procedural cubemap
+/// whenever they have loaded; the procedural sky stays as fallback.
+pub const FREE_SKY_DAY_PATH: &str = "skybox/day.png";
+/// Golden-hour painted sky, used around sunrise/sunset.
+pub const FREE_SKY_DUSK_PATH: &str = "skybox/dusk.png";
+/// Night painted sky.
+pub const FREE_SKY_NIGHT_PATH: &str = "skybox/night.png";
+
+/// Source handles of the painted sky images, loading via the asset server.
+#[derive(Resource, Debug)]
+struct FreeSkySources {
+    day: Handle<Image>,
+    dusk: Handle<Image>,
+    night: Handle<Image>,
+}
+
+impl FromWorld for FreeSkySources {
+    fn from_world(world: &mut World) -> Self {
+        let asset_server = world.resource::<AssetServer>();
+        Self {
+            day: asset_server.load(FREE_SKY_DAY_PATH),
+            dusk: asset_server.load(FREE_SKY_DUSK_PATH),
+            night: asset_server.load(FREE_SKY_NIGHT_PATH),
+        }
+    }
+}
+
+/// Painted skybox cubemaps converted from [`FreeSkySources`], per phase.
+/// `None` until the source asset has loaded and converted successfully.
+#[derive(Resource, Debug, Default)]
+struct FreeSky {
+    day: Option<Handle<Image>>,
+    dusk: Option<Handle<Image>>,
+    night: Option<Handle<Image>>,
+}
+
+impl FreeSky {
+    fn handle_for(&self, phase: SkyPhase) -> Option<Handle<Image>> {
+        match phase {
+            SkyPhase::Day => self.day.clone(),
+            SkyPhase::Dusk => self.dusk.clone(),
+            SkyPhase::Night => self.night.clone(),
+        }
+    }
+}
+
+/// Clone a loaded stacked-faces image into a cubemap image asset.
+fn image_as_cube(source: &Image) -> Option<Image> {
+    let mut cube = source.clone();
+    cube.reinterpret_stacked_2d_as_array(6).ok()?;
+    cube.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::Cube),
+        ..default()
+    });
+    cube.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        address_mode_w: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..ImageSamplerDescriptor::linear()
+    });
+    Some(cube)
+}
+
+/// Convert each painted sky source into a cubemap asset once loaded.
+/// Failures (missing or malformed asset) leave that phase on the
+/// procedural sky and are logged once.
+fn install_free_skies(
+    sources: Res<FreeSkySources>,
+    mut images: ResMut<Assets<Image>>,
+    mut free_sky: ResMut<FreeSky>,
+    mut failed: Local<[bool; 3]>,
+) {
+    for index in 0..3 {
+        if failed[index] {
+            continue;
+        }
+        let (source, label) = match index {
+            0 => (&sources.day, "day"),
+            1 => (&sources.dusk, "dusk"),
+            _ => (&sources.night, "night"),
+        };
+        let already_installed = match index {
+            0 => free_sky.day.is_some(),
+            1 => free_sky.dusk.is_some(),
+            _ => free_sky.night.is_some(),
+        };
+        if already_installed {
+            continue;
+        }
+        let Some(cube) = images
+            .get(source)
+            .cloned()
+            .and_then(|img| image_as_cube(&img))
+        else {
+            if images.get(source).is_some() {
+                failed[index] = true;
+                crate::log_milestone(&format!(
+                    "SKY freestylized {label} sky malformed; using procedural sky"
+                ));
+            }
+            continue;
+        };
+        let handle = images.add(cube);
+        match index {
+            0 => free_sky.day = Some(handle),
+            1 => free_sky.dusk = Some(handle),
+            _ => free_sky.night = Some(handle),
+        }
+        crate::log_milestone(&format!("SKY freestylized {label} sky installed"));
+    }
+}
+
 pub struct LightingPlugin;
 
 impl Plugin for LightingPlugin {
@@ -1021,6 +1161,8 @@ impl Plugin for LightingPlugin {
         app.init_resource::<Lighting>()
             .init_resource::<GlobalAmbientLight>()
             .init_resource::<CurrentSky>()
+            .init_resource::<FreeSkySources>()
+            .init_resource::<FreeSky>()
             .add_systems(
                 Startup,
                 (
@@ -1035,6 +1177,7 @@ impl Plugin for LightingPlugin {
             .add_systems(
                 Update,
                 (
+                    install_free_skies,
                     update_ambient_particles,
                     update_sun_flare,
                     update_volumetric_fog_volume,
@@ -1253,6 +1396,7 @@ fn apply_lighting(
     mut current_sky: ResMut<CurrentSky>,
     mut images: ResMut<Assets<Image>>,
     mut sky_image: ResMut<SkyImage>,
+    free_sky: Res<FreeSky>,
     mut shadow_map: ResMut<DirectionalLightShadowMap>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut clear_color: ResMut<ClearColor>,
@@ -1357,26 +1501,36 @@ fn apply_lighting(
         ambient.brightness = ambient_brightness;
     }
 
-    // Procedural sky cubemap. Rebuild immediately when the sky resolution
-    // changes, otherwise refresh on a timer while the time of day moves.
-    let face_size = quality.sky_face_size();
-    let refresh_interval = quality.sky_refresh_interval();
-    sky_image.timer += real_time.delta_secs();
-    if face_size != sky_image.face_size {
-        let image = build_sky_image(face_size, &params);
-        sky_image.handle = images.add(image);
-        sky_image.face_size = face_size;
-        sky_image.timer = 0.0;
-        sky_image.last = Some(params);
-    } else if sky_image.last != Some(params) && sky_image.timer >= refresh_interval {
-        if let Some(mut image) = images.get_mut(&sky_image.handle)
-            && let Some(data) = image.data.as_mut()
-        {
-            write_sky_pixels(data, face_size, &params);
+    // Painted FreeStylized cubemap for the current phase when available;
+    // the procedural cubemap is only rebuilt (and only used) for phases
+    // whose painted sky has not loaded, so a missing asset can never
+    // blank the sky.
+    let phase = sky_phase(&params);
+    let painted_sky = free_sky.handle_for(phase);
+    if painted_sky.is_none() {
+        // Procedural sky cubemap. Rebuild immediately when the sky
+        // resolution changes, otherwise refresh on a timer while the
+        // time of day moves.
+        let face_size = quality.sky_face_size();
+        let refresh_interval = quality.sky_refresh_interval();
+        sky_image.timer += real_time.delta_secs();
+        if face_size != sky_image.face_size {
+            let image = build_sky_image(face_size, &params);
+            sky_image.handle = images.add(image);
+            sky_image.face_size = face_size;
+            sky_image.timer = 0.0;
+            sky_image.last = Some(params);
+        } else if sky_image.last != Some(params) && sky_image.timer >= refresh_interval {
+            if let Some(mut image) = images.get_mut(&sky_image.handle)
+                && let Some(data) = image.data.as_mut()
+            {
+                write_sky_pixels(data, face_size, &params);
+            }
+            sky_image.timer = 0.0;
+            sky_image.last = Some(params);
         }
-        sky_image.timer = 0.0;
-        sky_image.last = Some(params);
     }
+    let desired_sky_handle = painted_sky.unwrap_or_else(|| sky_image.handle.clone());
 
     let horizon = horizon_color(&params);
     let fog_color = Color::srgb(horizon[0], horizon[1], horizon[2]);
@@ -1400,8 +1554,8 @@ fn apply_lighting(
         shadow_filter,
     )) = camera_query.single_mut()
     {
-        if skybox.image.as_ref() != Some(&sky_image.handle) {
-            skybox.image = Some(sky_image.handle.clone());
+        if skybox.image.as_ref() != Some(&desired_sky_handle) {
+            skybox.image = Some(desired_sky_handle.clone());
         }
         let skybox_brightness = SKYBOX_BASE_BRIGHTNESS * (0.1 + 0.9 * params.day) * brightness;
         if skybox.brightness != skybox_brightness {
@@ -2184,6 +2338,30 @@ mod tests {
             assert_eq!(medium.volumetric_steps(), 16);
             assert_eq!(high.volumetric_steps(), 28);
         }
+    }
+
+    #[test]
+    fn bundled_painted_skies_exist() {
+        // Guards against committing the FreeSky loader without the assets
+        // (phases would silently fall back to the procedural sky).
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for path in [FREE_SKY_DAY_PATH, FREE_SKY_DUSK_PATH, FREE_SKY_NIGHT_PATH] {
+            let file = root.join("assets").join(path);
+            assert!(file.is_file(), "missing bundled sky: {}", file.display());
+            let header = std::fs::read(&file).expect("sky readable");
+            assert_eq!(&header[..8], b"\x89PNG\r\n\x1a\n", "{path} is not a PNG");
+        }
+    }
+
+    #[test]
+    fn sky_phase_follows_time_of_day() {
+        assert_eq!(sky_phase(&sky_params(12.0)), SkyPhase::Day);
+        assert_eq!(sky_phase(&sky_params(14.0)), SkyPhase::Day);
+        assert_eq!(sky_phase(&sky_params(6.0)), SkyPhase::Dusk);
+        assert_eq!(sky_phase(&sky_params(17.5)), SkyPhase::Dusk);
+        assert_eq!(sky_phase(&sky_params(18.5)), SkyPhase::Night);
+        assert_eq!(sky_phase(&sky_params(0.0)), SkyPhase::Night);
+        assert_eq!(sky_phase(&sky_params(22.0)), SkyPhase::Night);
     }
 
     #[test]

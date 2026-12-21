@@ -148,8 +148,13 @@ pub fn stand_on_surface(surface_center: Vec3) -> Vec3 {
 /// Studs per grid square on the procedural floor texture.
 pub const GRID_TILE_STUDS: f32 = 8.0;
 
+/// Painted grass textures (FreeStylized royalty-free PBR set, downscaled
+/// to 512 px) used by the Flat Terrain floor instead of the tinted grid.
+pub const GRASS_COLOR_PATH: &str = "textures/grass_color.png";
+/// OpenGL-convention normal map matching [`GRASS_COLOR_PATH`].
+pub const GRASS_NORMAL_PATH: &str = "textures/grass_normal.png";
+
 const BASEPLATE_COLOR: Color = Color::srgb(0.42, 0.44, 0.48);
-const FLAT_TERRAIN_COLOR: Color = Color::srgb(0.40, 0.66, 0.34);
 const TREE_TRUNK_COLOR: Color = Color::srgb(0.42, 0.28, 0.16);
 const TREE_LEAVES_DARK_COLOR: Color = Color::srgb(0.16, 0.45, 0.20);
 const TREE_LEAVES_LIGHT_COLOR: Color = Color::srgb(0.24, 0.58, 0.25);
@@ -221,6 +226,29 @@ pub fn grid_material(
     })
 }
 
+/// Create the Flat Terrain floor material from the painted grass PBR
+/// maps, tiled at the same rate as the procedural grid floors.
+pub fn grass_material(
+    materials: &mut Assets<StandardMaterial>,
+    grass_color: Handle<Image>,
+    grass_normal: Handle<Image>,
+    size_studs: Vec3,
+) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(grass_color),
+        normal_map_texture: Some(grass_normal),
+        uv_transform: Affine2::from_scale(Vec2::new(
+            size_studs.x / GRID_TILE_STUDS,
+            size_studs.z / GRID_TILE_STUDS,
+        )),
+        perceptual_roughness: 0.95,
+        metallic: 0.0,
+        reflectance: 0.0,
+        ..default()
+    })
+}
+
 fn plastic_material(color: Color, roughness: f32) -> StandardMaterial {
     StandardMaterial {
         base_color: color,
@@ -262,6 +290,13 @@ pub struct TemplateAssets {
 
 impl FromWorld for TemplateAssets {
     fn from_world(world: &mut World) -> Self {
+        let (grass_color, grass_normal) = {
+            let asset_server = world.resource::<AssetServer>();
+            (
+                asset_server.load(GRASS_COLOR_PATH),
+                asset_server.load(GRASS_NORMAL_PATH),
+            )
+        };
         let grid_texture = {
             let mut images = world.resource_mut::<Assets<Image>>();
             build_grid_texture(&mut images)
@@ -355,15 +390,15 @@ impl FromWorld for TemplateAssets {
                 ),
                 BASEPLATE_COLOR,
             );
-            let flat_terrain_material = grid_material(
+            let flat_terrain_material = grass_material(
                 &mut materials,
-                grid_texture.clone(),
+                grass_color,
+                grass_normal,
                 Vec3::new(
                     FLAT_TERRAIN_WIDTH_STUDS,
                     FLAT_TERRAIN_HEIGHT_STUDS,
                     FLAT_TERRAIN_DEPTH_STUDS,
                 ),
-                FLAT_TERRAIN_COLOR,
             );
             let tree_trunk_material = materials.add(plastic_material(TREE_TRUNK_COLOR, 0.9));
             let tree_leaves_dark_material =
@@ -532,6 +567,23 @@ fn check_kill_plane(
 mod tests {
     use super::*;
     use crate::player::player_spawn_position;
+
+    #[test]
+    fn bundled_grass_textures_exist() {
+        // Guards against committing the loader without the assets (the
+        // Flat Terrain floor would render with a missing texture).
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for path in [GRASS_COLOR_PATH, GRASS_NORMAL_PATH] {
+            let file = root.join("assets").join(path);
+            assert!(
+                file.is_file(),
+                "missing bundled texture: {}",
+                file.display()
+            );
+            let header = std::fs::read(&file).expect("texture readable");
+            assert_eq!(&header[..8], b"\x89PNG\r\n\x1a\n", "{path} is not a PNG");
+        }
+    }
 
     #[test]
     fn registry_lists_every_template_once_in_order() {

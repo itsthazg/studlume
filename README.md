@@ -4,11 +4,13 @@ A sandbox template experience written from scratch in Rust with
 a 3D engine and a physics library (exact crates and versions are declared in Cargo.toml), targeting Android
 (and desktop for development).
 
-Everything in the world is procedural: meshes are built from primitives,
-materials are solid colors or runtime-generated grid textures and skybox
-cubemaps, and the UI uses the bundled Baloo 2 font (all five weights).
-No game files are bundled or downloaded; the only bundled assets are the
-boot artwork and the Baloo 2 fonts.
+Meshes are built from primitives; materials are solid colors or
+runtime-generated grid textures, the sky uses painted cubemaps
+(FreeStylized royalty-free skyboxes, with a procedural sky as fallback),
+the Flat Terrain floor uses a painted grass texture, and the UI uses the
+bundled Baloo 2 font (all five weights). No game files are bundled or
+downloaded; the bundled assets are the boot artwork, Baloo 2 fonts,
+painted skyboxes and the grass texture.
 
 ## Features
 
