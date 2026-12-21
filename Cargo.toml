@@ -25,6 +25,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "default_font",
     "android-game-activity",
     "bevy_gltf",
+    "bevy_animation",
 ] }
 avian3d = { version = "0.8.0", default-features = false, features = [
     "3d",

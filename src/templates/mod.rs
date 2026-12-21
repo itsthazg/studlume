@@ -163,10 +163,6 @@ pub const BASEPLATE_TEXTURE_PATH: &str = "textures/baseplate.png";
 pub const BARREL_MODEL_PATH: &str = "models/barrel/barrel.gltf";
 /// Stone bench prop scene; see [`BARREL_MODEL_PATH`].
 pub const BENCH_MODEL_PATH: &str = "models/bench/bench.gltf";
-const TREE_TRUNK_COLOR: Color = Color::srgb(0.42, 0.28, 0.16);
-const TREE_LEAVES_DARK_COLOR: Color = Color::srgb(0.16, 0.45, 0.20);
-const TREE_LEAVES_LIGHT_COLOR: Color = Color::srgb(0.24, 0.58, 0.25);
-const ROCK_COLOR: Color = Color::srgb(0.46, 0.47, 0.50);
 const FLAG_POLE_COLOR: Color = Color::srgb(0.78, 0.80, 0.84);
 
 /// Build the shared, tileable grid texture used by template floors.
@@ -279,15 +275,10 @@ pub struct TemplateAssets {
     baseplate_material: Handle<StandardMaterial>,
     flat_terrain_mesh: Handle<Mesh>,
     flat_terrain_material: Handle<StandardMaterial>,
-    tree_trunk_mesh: Handle<Mesh>,
-    tree_canopy_lower_mesh: Handle<Mesh>,
-    tree_canopy_upper_mesh: Handle<Mesh>,
-    tree_canopy_top_mesh: Handle<Mesh>,
-    tree_trunk_material: Handle<StandardMaterial>,
-    tree_leaves_dark_material: Handle<StandardMaterial>,
-    tree_leaves_light_material: Handle<StandardMaterial>,
-    rock_mesh: Handle<Mesh>,
-    rock_material: Handle<StandardMaterial>,
+    /// Stylized tree scenes (Quaternius Ultimate Nature Pack, CC0).
+    tree_scenes: Vec<Handle<bevy::world_serialization::WorldAsset>>,
+    /// Stylized rock scenes from the same pack.
+    rock_scenes: Vec<Handle<bevy::world_serialization::WorldAsset>>,
     flag_pole_mesh: Handle<Mesh>,
     flag_banner_mesh: Handle<Mesh>,
     flag_pole_material: Handle<StandardMaterial>,
@@ -319,30 +310,28 @@ impl FromWorld for TemplateAssets {
             FLAT_TERRAIN_HEIGHT_STUDS,
             FLAT_TERRAIN_DEPTH_STUDS,
         );
-        let (
-            baseplate_mesh,
-            flat_terrain_mesh,
-            tree_trunk_mesh,
-            tree_canopy_lower_mesh,
-            tree_canopy_upper_mesh,
-            tree_canopy_top_mesh,
-            rock_mesh,
-            flag_pole_mesh,
-            flag_banner_mesh,
-        ) = {
+        let (tree_scenes, rock_scenes) = {
+            let asset_server = world.resource::<AssetServer>();
+            (
+                TREE_MODEL_PATHS
+                    .iter()
+                    .map(|path| {
+                        asset_server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(*path))
+                    })
+                    .collect(),
+                ROCK_MODEL_PATHS
+                    .iter()
+                    .map(|path| {
+                        asset_server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(*path))
+                    })
+                    .collect(),
+            )
+        };
+        let (baseplate_mesh, flat_terrain_mesh, flag_pole_mesh, flag_banner_mesh) = {
             let mut meshes = world.resource_mut::<Assets<Mesh>>();
             (
                 meshes.add(Cuboid::new(base_size.x, base_size.y, base_size.z)),
                 meshes.add(Cuboid::new(flat_size.x, flat_size.y, flat_size.z)),
-                meshes.add(tapered_trunk_mesh(
-                    TREE_TRUNK_SIZE.x * 0.5,
-                    TREE_TRUNK_SIZE.x * 0.27,
-                    TREE_TRUNK_SIZE.y,
-                )),
-                meshes.add(displaced_blob_mesh(TREE_CANOPY_LOWER_SIZE * 0.5, 11, 0.16)),
-                meshes.add(displaced_blob_mesh(TREE_CANOPY_UPPER_SIZE * 0.5, 23, 0.16)),
-                meshes.add(displaced_blob_mesh(TREE_CANOPY_TOP_SIZE * 0.5, 37, 0.18)),
-                meshes.add(displaced_blob_mesh(ROCK_BASE_SIZE * 0.5, 7, 0.22)),
                 meshes.add(Cylinder::new(FLAG_POLE_RADIUS, FLAG_POLE_HEIGHT)),
                 meshes.add(Cuboid::new(
                     FLAG_BANNER_SIZE.x,
@@ -366,10 +355,6 @@ impl FromWorld for TemplateAssets {
         let (
             baseplate_material,
             flat_terrain_material,
-            tree_trunk_material,
-            tree_leaves_dark_material,
-            tree_leaves_light_material,
-            rock_material,
             flag_pole_material,
             checkpoint_flag_materials,
             obby_pad_materials,
@@ -397,12 +382,6 @@ impl FromWorld for TemplateAssets {
                     FLAT_TERRAIN_DEPTH_STUDS,
                 ),
             );
-            let tree_trunk_material = materials.add(plastic_material(TREE_TRUNK_COLOR, 0.9));
-            let tree_leaves_dark_material =
-                materials.add(plastic_material(TREE_LEAVES_DARK_COLOR, 0.85));
-            let tree_leaves_light_material =
-                materials.add(plastic_material(TREE_LEAVES_LIGHT_COLOR, 0.85));
-            let rock_material = materials.add(plastic_material(ROCK_COLOR, 0.95));
             let flag_pole_material = materials.add(plastic_material(FLAG_POLE_COLOR, 0.5));
             let checkpoint_flag_materials = OBBY_CHECKPOINTS
                 .iter()
@@ -415,10 +394,6 @@ impl FromWorld for TemplateAssets {
             (
                 baseplate_material,
                 flat_terrain_material,
-                tree_trunk_material,
-                tree_leaves_dark_material,
-                tree_leaves_light_material,
-                rock_material,
                 flag_pole_material,
                 checkpoint_flag_materials,
                 obby_pad_materials,
@@ -430,15 +405,8 @@ impl FromWorld for TemplateAssets {
             baseplate_material,
             flat_terrain_mesh,
             flat_terrain_material,
-            tree_trunk_mesh,
-            tree_canopy_lower_mesh,
-            tree_canopy_upper_mesh,
-            tree_canopy_top_mesh,
-            tree_trunk_material,
-            tree_leaves_dark_material,
-            tree_leaves_light_material,
-            rock_mesh,
-            rock_material,
+            tree_scenes,
+            rock_scenes,
             flag_pole_mesh,
             flag_banner_mesh,
             flag_pole_material,
@@ -596,6 +564,10 @@ mod tests {
             "models/bench/bench.bin",
             "models/barrel/base_color.png",
             "models/bench/base_color.png",
+            "models/nature/BirchTree_1.gltf",
+            "models/nature/BirchTree_1.bin",
+            "models/nature/Rock_1.gltf",
+            "models/nature/Rock_1.bin",
         ] {
             let file = root.join("assets").join(path);
             assert!(

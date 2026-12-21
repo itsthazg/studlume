@@ -6,10 +6,7 @@
 //! the origin, so every run of the template looks identical.
 
 use avian3d::prelude::*;
-use bevy::{
-    asset::RenderAssetUsages, prelude::*, render::render_resource::PrimitiveTopology,
-    world_serialization::WorldAssetRoot,
-};
+use bevy::{prelude::*, world_serialization::WorldAssetRoot};
 
 use crate::constants::*;
 
@@ -31,20 +28,21 @@ pub const PROP_LIMIT_STUDS: f32 = 228.0;
 pub const SPAWN_CLEAR_RADIUS_STUDS: f32 = 26.0;
 pub const PROP_MIN_SPACING_STUDS: f32 = 10.0;
 
-/// Tree and rock dimensions in meters at scale 1.0, in tree/rock local space.
-/// Tree roots are placed so the bottom of the trunk rests on the floor at
-/// `y = 0`.
-pub const TREE_TRUNK_SIZE: Vec3 = studs3(1.0, 4.0, 1.0);
-pub const TREE_CANOPY_LOWER_SIZE: Vec3 = studs3(5.0, 1.6, 5.0);
-pub const TREE_CANOPY_UPPER_SIZE: Vec3 = studs3(3.6, 1.5, 3.6);
-pub const TREE_CANOPY_TOP_SIZE: Vec3 = studs3(2.2, 1.2, 2.2);
-pub const TREE_CANOPY_LOWER_OFFSET: Vec3 = studs3(0.0, 2.4, 0.0);
-pub const TREE_CANOPY_UPPER_OFFSET: Vec3 = studs3(0.0, 3.7, 0.0);
-pub const TREE_CANOPY_TOP_OFFSET: Vec3 = studs3(0.0, 4.85, 0.0);
-pub const ROCK_BASE_SIZE: Vec3 = studs3(2.2, 1.5, 1.8);
-/// Fraction of the rock height above the floor for its center; slightly below
-/// half buries the rock a little so it looks grounded.
-pub const ROCK_CENTER_HEIGHT_FACTOR: f32 = 0.45;
+/// Downloaded stylized nature scenes (Quaternius Ultimate Nature Pack,
+/// CC0): three tree variants and two rock variants.
+pub const TREE_MODEL_PATHS: [&str; 3] = [
+    "models/nature/BirchTree_1.gltf",
+    "models/nature/BirchTree_2.gltf",
+    "models/nature/PineTree_1.gltf",
+];
+pub const ROCK_MODEL_PATHS: [&str; 2] = ["models/nature/Rock_1.gltf", "models/nature/Rock_2.gltf"];
+
+/// Half-extents of the tree trunk collider (meters at scale 1). Only the
+/// trunk blocks movement; the canopy is above the player.
+pub const TREE_TRUNK_COLLIDER: Vec3 = Vec3::new(0.16, 1.0, 0.16);
+/// Half-extents of the rock collider (meters at scale 1), roughly the
+/// average bulk of the two rock models.
+pub const ROCK_COLLIDER_HALF: Vec3 = Vec3::new(0.25, 0.3, 0.25);
 
 pub const TREE_SCALE_RANGE: (f32, f32) = (0.85, 1.30);
 pub const ROCK_SCALE_RANGE: (f32, f32) = (0.65, 1.35);
@@ -152,145 +150,6 @@ pub fn flat_terrain_props() -> Vec<FlatProp> {
     }
 
     props
-}
-
-/// Deterministic 0..1 hash for mesh jitter (stable across runs/platforms).
-fn blob_hash(seed: u32, a: u32, b: u32) -> f32 {
-    let mut h = seed ^ a.wrapping_mul(0x8da6_b343) ^ b.wrapping_mul(0xd816_3841);
-    h ^= h >> 13;
-    h = h.wrapping_mul(0x5bd1_e995);
-    h ^= h >> 15;
-    (h & 0x00ff_ffff) as f32 / 16_777_216.0
-}
-
-/// Assemble a non-indexed flat-shaded mesh from explicit triangles.
-fn flat_shaded_mesh(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>) -> Mesh {
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh
-}
-
-fn push_flat_tri(
-    positions: &mut Vec<[f32; 3]>,
-    normals: &mut Vec<[f32; 3]>,
-    uvs: &mut Vec<[f32; 2]>,
-    a: Vec3,
-    b: Vec3,
-    c: Vec3,
-    fallback_normal: Vec3,
-) {
-    let normal = (b - a).cross(c - a);
-    let normal = if normal.length_squared() > 1e-12 {
-        normal.normalize()
-    } else {
-        fallback_normal
-    };
-    for (point, u, v) in [(a, 0.0, 0.0), (b, 1.0, 0.0), (c, 0.0, 1.0)] {
-        positions.push(point.to_array());
-        normals.push(normal.to_array());
-        uvs.push([u, v]);
-    }
-}
-
-/// A low-poly displaced sphere (stylized rock / foliage blob): a coarse
-/// lat/long grid whose vertices are scaled by a deterministic per-vertex
-/// jitter, emitted as flat-shaded triangles. Origin at the center, like
-/// the cuboid it replaces; `radii` are the half-extents.
-pub fn displaced_blob_mesh(radii: Vec3, seed: u32, jitter: f32) -> Mesh {
-    const LAT: usize = 7;
-    const LON: usize = 10;
-    let grid_point = |i: usize, j: usize| -> Vec3 {
-        let phi = std::f32::consts::PI * j as f32 / LAT as f32;
-        let theta = std::f32::consts::TAU * i as f32 / LON as f32;
-        let dir = Vec3::new(phi.sin() * theta.cos(), phi.cos(), phi.sin() * theta.sin());
-        let factor = if j == 0 || j == LAT {
-            1.0
-        } else {
-            1.0 - jitter + 2.0 * jitter * blob_hash(seed, i as u32, j as u32)
-        };
-        dir * radii * factor
-    };
-
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut uvs = Vec::new();
-    for j in 0..LAT {
-        for i in 0..LON {
-            let a = grid_point(i, j);
-            let b = grid_point(i + 1, j);
-            let c = grid_point(i, j + 1);
-            let d = grid_point(i + 1, j + 1);
-            let fallback = (a + b + c + d).normalize_or_zero();
-            push_flat_tri(&mut positions, &mut normals, &mut uvs, a, c, b, fallback);
-            push_flat_tri(&mut positions, &mut normals, &mut uvs, b, c, d, fallback);
-        }
-    }
-    flat_shaded_mesh(positions, normals, uvs)
-}
-
-/// An 8-sided tapered trunk (wider at the bottom), flat-shaded, origin at
-/// its center like the cuboid trunk it replaces.
-pub fn tapered_trunk_mesh(bottom_radius: f32, top_radius: f32, height: f32) -> Mesh {
-    const SIDES: usize = 8;
-    let ring_point = |radius: f32, y: f32, side: usize| -> Vec3 {
-        let angle = std::f32::consts::TAU * side as f32 / SIDES as f32;
-        Vec3::new(angle.cos() * radius, y, angle.sin() * radius)
-    };
-
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut uvs = Vec::new();
-    let half = height * 0.5;
-    for side in 0..SIDES {
-        let next = side + 1;
-        let bottom_a = ring_point(bottom_radius, -half, side);
-        let bottom_b = ring_point(bottom_radius, -half, next);
-        let top_a = ring_point(top_radius, half, side);
-        let top_b = ring_point(top_radius, half, next);
-        push_flat_tri(
-            &mut positions,
-            &mut normals,
-            &mut uvs,
-            bottom_a,
-            bottom_b,
-            top_b,
-            Vec3::Y,
-        );
-        push_flat_tri(
-            &mut positions,
-            &mut normals,
-            &mut uvs,
-            bottom_a,
-            top_b,
-            top_a,
-            Vec3::Y,
-        );
-        // Caps (top mostly hidden inside the canopy, bottom at the floor).
-        push_flat_tri(
-            &mut positions,
-            &mut normals,
-            &mut uvs,
-            Vec3::new(0.0, half, 0.0),
-            top_a,
-            top_b,
-            Vec3::Y,
-        );
-        push_flat_tri(
-            &mut positions,
-            &mut normals,
-            &mut uvs,
-            Vec3::new(0.0, -half, 0.0),
-            bottom_b,
-            bottom_a,
-            Vec3::NEG_Y,
-        );
-    }
-    flat_shaded_mesh(positions, normals, uvs)
 }
 
 /// Kinds of downloaded stylized props scattered over the Flat Terrain.
@@ -433,10 +292,17 @@ pub(super) fn spawn_flat_terrain(commands: &mut Commands, assets: &TemplateAsset
     ));
 
     let props = flat_terrain_props();
+    let (mut trees, mut rocks) = (0usize, 0usize);
     for prop in &props {
         match prop.kind {
-            FlatPropKind::Tree => spawn_tree(commands, assets, prop),
-            FlatPropKind::Rock => spawn_rock(commands, assets, prop),
+            FlatPropKind::Tree => {
+                spawn_tree(commands, assets, prop, trees);
+                trees += 1;
+            }
+            FlatPropKind::Rock => {
+                spawn_rock(commands, assets, prop, rocks);
+                rocks += 1;
+            }
         }
     }
     for decor in flat_terrain_decor(&props) {
@@ -444,136 +310,61 @@ pub(super) fn spawn_flat_terrain(commands: &mut Commands, assets: &TemplateAsset
     }
 }
 
-fn spawn_tree(commands: &mut Commands, assets: &TemplateAssets, prop: &FlatProp) {
+/// Spawn one stylized tree: a downloaded Quaternius scene under a physics
+/// root whose cuboid collider only covers the trunk (so the player can walk
+/// under the canopy). `variant` selects which tree model to use.
+fn spawn_tree(commands: &mut Commands, assets: &TemplateAssets, prop: &FlatProp, variant: usize) {
     let scale = prop.scale;
-    commands.spawn((
-        Name::new("Tree"),
-        TemplateEntity,
-        Mesh3d(assets.tree_trunk_mesh.clone()),
-        MeshMaterial3d(assets.tree_trunk_material.clone()),
-        // Root origin is the trunk center; scaling the root scales the trunk,
-        // its canopy children and the collider uniformly.
-        Transform::from_xyz(
-            studs(prop.x_studs),
-            TREE_TRUNK_SIZE.y * 0.5 * scale,
-            studs(prop.z_studs),
-        )
-        .with_rotation(Quat::from_rotation_y(prop.rotation))
-        .with_scale(Vec3::splat(scale)),
-        RigidBody::Static,
-        Collider::cuboid(TREE_TRUNK_SIZE.x, TREE_TRUNK_SIZE.y, TREE_TRUNK_SIZE.z),
-        children![
-            (
-                Name::new("Lower Canopy"),
-                Mesh3d(assets.tree_canopy_lower_mesh.clone()),
-                MeshMaterial3d(assets.tree_leaves_dark_material.clone()),
-                Transform::from_translation(TREE_CANOPY_LOWER_OFFSET),
-            ),
-            (
-                Name::new("Upper Canopy"),
-                Mesh3d(assets.tree_canopy_upper_mesh.clone()),
-                MeshMaterial3d(assets.tree_leaves_light_material.clone()),
-                Transform::from_translation(TREE_CANOPY_UPPER_OFFSET),
-            ),
-            (
-                Name::new("Top Canopy"),
-                Mesh3d(assets.tree_canopy_top_mesh.clone()),
-                MeshMaterial3d(assets.tree_leaves_dark_material.clone()),
-                Transform::from_translation(TREE_CANOPY_TOP_OFFSET),
-            ),
-        ],
-    ));
+    let scene = assets.tree_scenes[variant % assets.tree_scenes.len()].clone();
+    let half = TREE_TRUNK_COLLIDER;
+    commands
+        .spawn((
+            Name::new("Tree"),
+            TemplateEntity,
+            // Root sits at the trunk collider's center; the visual scene is
+            // offset down so the tree's base stays on the floor at y = 0.
+            Transform::from_xyz(studs(prop.x_studs), half.y * scale, studs(prop.z_studs))
+                .with_rotation(Quat::from_rotation_y(prop.rotation))
+                .with_scale(Vec3::splat(scale)),
+            RigidBody::Static,
+            Collider::cuboid(half.x, half.y, half.z),
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                WorldAssetRoot(scene),
+                Transform::from_xyz(0.0, -half.y, 0.0),
+            ));
+        });
 }
 
-fn spawn_rock(commands: &mut Commands, assets: &TemplateAssets, prop: &FlatProp) {
+/// Spawn one stylized rock scene with a box collider matching its bulk.
+fn spawn_rock(commands: &mut Commands, assets: &TemplateAssets, prop: &FlatProp, variant: usize) {
     let scale = prop.scale;
+    let scene = assets.rock_scenes[variant % assets.rock_scenes.len()].clone();
+    let half = ROCK_COLLIDER_HALF;
     let rotation = Quat::from_rotation_y(prop.rotation)
         * Quat::from_rotation_z((prop.rotation * 0.5).sin() * 0.15);
-    commands.spawn((
-        Name::new("Rock"),
-        TemplateEntity,
-        Mesh3d(assets.rock_mesh.clone()),
-        MeshMaterial3d(assets.rock_material.clone()),
-        Transform::from_xyz(
-            studs(prop.x_studs),
-            ROCK_BASE_SIZE.y * ROCK_CENTER_HEIGHT_FACTOR * scale,
-            studs(prop.z_studs),
-        )
-        .with_rotation(rotation)
-        .with_scale(Vec3::splat(scale)),
-        RigidBody::Static,
-        Collider::cuboid(ROCK_BASE_SIZE.x, ROCK_BASE_SIZE.y, ROCK_BASE_SIZE.z),
-    ));
+    commands
+        .spawn((
+            Name::new("Rock"),
+            TemplateEntity,
+            Transform::from_xyz(studs(prop.x_studs), half.y * scale, studs(prop.z_studs))
+                .with_rotation(rotation)
+                .with_scale(Vec3::splat(scale)),
+            RigidBody::Static,
+            Collider::cuboid(half.x, half.y, half.z),
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                WorldAssetRoot(scene),
+                Transform::from_xyz(0.0, -half.y, 0.0),
+            ));
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn displaced_blob_is_deterministic_bounded_and_flat_shaded() {
-        use bevy::mesh::VertexAttributeValues;
-
-        let radii = Vec3::new(1.4, 0.8, 1.4);
-        let first = displaced_blob_mesh(radii, 42, 0.2);
-        let second = displaced_blob_mesh(radii, 42, 0.2);
-        let other_seed = displaced_blob_mesh(radii, 43, 0.2);
-
-        let positions_of = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
-            Some(VertexAttributeValues::Float32x3(values)) => values.clone(),
-            other => panic!("expected Float32x3 positions, got {other:?}"),
-        };
-        let (a, b, c) = (
-            positions_of(&first),
-            positions_of(&second),
-            positions_of(&other_seed),
-        );
-        assert_eq!(a, b, "same seed must reproduce the same blob");
-        assert_ne!(a, c, "different seeds should differ");
-        assert!(a.len() % 3 == 0 && !a.is_empty(), "flat-shaded triangles");
-        assert!(first.indices().is_none(), "blob mesh is non-indexed");
-
-        for [x, y, z] in &a {
-            // Jitter can push vertices out by up to the jitter factor.
-            assert!(
-                x.abs() <= radii.x * 1.21 && y.abs() <= radii.y * 1.21 && z.abs() <= radii.z * 1.21
-            );
-        }
-        let normals = match first.attribute(Mesh::ATTRIBUTE_NORMAL) {
-            Some(VertexAttributeValues::Float32x3(values)) => values.clone(),
-            other => panic!("expected Float32x3 normals, got {other:?}"),
-        };
-        assert_eq!(normals.len(), a.len());
-        for n in &normals {
-            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            // Degenerate pole triangles fall back to a unit axis normal.
-            assert!((len - 1.0).abs() < 1e-4, "non-unit normal {n:?}");
-        }
-    }
-
-    #[test]
-    fn tapered_trunk_narrows_toward_the_top() {
-        use bevy::mesh::VertexAttributeValues;
-
-        let mesh = tapered_trunk_mesh(0.14, 0.07, 1.12);
-        let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
-            Some(VertexAttributeValues::Float32x3(values)) => values.clone(),
-            other => panic!("expected Float32x3 positions, got {other:?}"),
-        };
-        let mut bottom_radius = 0.0_f32;
-        let mut top_radius = f32::MAX;
-        for [x, y, z] in &positions {
-            let radial = (x * x + z * z).sqrt();
-            if (y + 0.56).abs() < 1e-6 {
-                bottom_radius = bottom_radius.max(radial);
-            }
-            if (y - 0.56).abs() < 1e-6 && radial > 1e-6 {
-                top_radius = top_radius.min(radial);
-            }
-        }
-        assert!((bottom_radius - 0.14).abs() < 1e-5);
-        assert!((top_radius - 0.07).abs() < 1e-5);
-    }
 
     #[test]
     fn decor_placements_are_deterministic_and_clear_of_spawn() {

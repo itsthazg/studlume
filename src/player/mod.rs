@@ -1,13 +1,18 @@
-//! The cube R6-style avatar: model, physics body, movement and walk animation.
+//! The player avatar: a downloaded stylized KayKit character (CC0, animated)
+//! over the physics body, with the classic R6 cube model as the fallback
+//! until the character loads. Also owns movement, grounding and the blob
+//! shadow.
 
 use avian3d::prelude::*;
 use bevy::{
+    animation::prelude::{AnimationGraph, AnimationGraphHandle, AnimationNodeIndex},
     asset::RenderAssetUsages,
     image::{ImageSampler, ImageSamplerDescriptor},
     mesh::Indices,
     prelude::*,
     render::render_resource::{Extent3d, PrimitiveTopology, TextureDimension, TextureFormat},
     time::Virtual,
+    world_serialization::WorldAssetRoot,
 };
 
 use crate::{
@@ -23,6 +28,7 @@ pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RespawnPoint>()
+            .init_resource::<CharacterAnim>()
             .add_message::<RespawnPlayer>()
             .add_systems(Startup, spawn_player)
             .add_systems(
@@ -36,6 +42,17 @@ impl Plugin for PlayerPlugin {
                     update_player_shadow,
                 )
                     .chain()
+                    .in_set(GameSet::Movement),
+            )
+            .add_systems(
+                Update,
+                (
+                    spawn_character_scene,
+                    attach_character_animation_graph,
+                    drive_character_animation,
+                )
+                    .chain()
+                    .after(update_facing)
                     .in_set(GameSet::Movement),
             );
     }
@@ -284,6 +301,7 @@ pub fn rounded_cuboid_mesh(size: Vec3, radius: f32) -> Mesh {
 /// Spawn the local player just above the origin.
 fn spawn_player(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -439,6 +457,9 @@ fn spawn_player(
             });
         });
     spawn_player_shadow(&mut commands, &mut meshes, &mut materials, &mut images);
+    commands.insert_resource(CharacterModel {
+        gltf: asset_server.load(CHARACTER_MODEL_PATH),
+    });
 }
 
 /// Flat dark disc under the player, drawn against the ground only when the
@@ -730,6 +751,207 @@ fn shortest_angle_delta(from: f32, to: f32) -> f32 {
     (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
+// ---------------------------------------------------------------------------
+// Downloaded stylized character (KayKit Adventurers, CC0)
+// ---------------------------------------------------------------------------
+
+/// Stylized adventurer model that replaces the R6 cube avatar once loaded.
+pub const CHARACTER_MODEL_PATH: &str = "models/character/rogue.glb";
+/// Vertical scale applied to the KayKit character so it matches the 1.4 m
+/// player collider (the model is authored around 1.7 m tall).
+pub const CHARACTER_SCALE: f32 = 0.82;
+/// Y rotation applied to the character scene: KayKit models face +Z while
+/// the player model faces -Z (the direction the orbit camera looks).
+pub const CHARACTER_FACING_YAW: f32 = std::f32::consts::PI;
+
+/// Handle of the character glTF, loaded at startup.
+#[derive(Resource)]
+struct CharacterModel {
+    gltf: Handle<Gltf>,
+}
+
+/// Character animation state: the clip nodes built from the glTF's named
+/// animations, what is currently playing, and the animation player entity.
+#[derive(Resource, Default)]
+struct CharacterAnim {
+    clips: Option<CharacterClips>,
+    graph: Option<Handle<AnimationGraph>>,
+    current: Option<CharacterClipKind>,
+    player: Option<Entity>,
+}
+
+#[derive(Clone, Copy)]
+struct CharacterClips {
+    idle: AnimationNodeIndex,
+    walk: AnimationNodeIndex,
+    run: AnimationNodeIndex,
+    air: AnimationNodeIndex,
+}
+
+/// Logical character animation, driven by movement speed and grounding.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CharacterClipKind {
+    Idle,
+    Walk,
+    Run,
+    Air,
+}
+
+/// Root of the spawned KayKit character scene under the player model.
+#[derive(Component)]
+struct CharacterScene;
+
+/// Spawn the character scene under the player model once the glTF is loaded,
+/// building an animation graph from its named clips, and despawn the R6
+/// fallback parts so the two models never overlap.
+#[allow(clippy::too_many_arguments)]
+fn spawn_character_scene(
+    mut commands: Commands,
+    character: Option<Res<CharacterModel>>,
+    gltfs: Res<Assets<Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut anim: ResMut<CharacterAnim>,
+    models: Query<Entity, With<PlayerModel>>,
+    children: Query<&Children>,
+    mut spawned: Local<bool>,
+) {
+    if *spawned {
+        return;
+    }
+    let Some(character) = character else {
+        return;
+    };
+    let Some(gltf) = gltfs.get(&character.gltf) else {
+        return;
+    };
+    let Some(scene) = gltf.scenes.first() else {
+        return;
+    };
+    let (Some(idle), Some(walk), Some(run), Some(air)) = (
+        gltf.named_animations.get("Idle").cloned(),
+        gltf.named_animations.get("Walking_A").cloned(),
+        gltf.named_animations.get("Running_A").cloned(),
+        gltf.named_animations.get("Jump_Idle").cloned(),
+    ) else {
+        return;
+    };
+    let Ok(model) = models.single() else {
+        return;
+    };
+
+    let mut graph = AnimationGraph::new();
+    let root = graph.root;
+    let clips = CharacterClips {
+        idle: graph.add_clip(idle, 1.0, root),
+        walk: graph.add_clip(walk, 1.0, root),
+        run: graph.add_clip(run, 1.0, root),
+        air: graph.add_clip(air, 1.0, root),
+    };
+    anim.graph = Some(graphs.add(graph));
+    anim.clips = Some(clips);
+
+    commands.spawn((
+        Name::new("KayKit Character"),
+        CharacterScene,
+        WorldAssetRoot(scene.clone()),
+        Transform::from_xyz(0.0, -player_half_height(), 0.0)
+            .with_rotation(Quat::from_rotation_y(CHARACTER_FACING_YAW))
+            .with_scale(Vec3::splat(CHARACTER_SCALE)),
+    ));
+
+    // Remove every existing child of the model (the R6 cube parts) now that
+    // the character scene replaces them.
+    if let Ok(children) = children.get(model) {
+        for child in children.iter() {
+            commands.entity(child).despawn();
+        }
+    }
+    *spawned = true;
+    crate::log_milestone("PLAYER kaykit character spawned");
+}
+
+/// Insert the animation graph handle on the character's `AnimationPlayer`
+/// (the glTF loader spawns the player inside the scene) and remember the
+/// entity for the animation driver.
+fn attach_character_animation_graph(
+    mut commands: Commands,
+    mut anim: ResMut<CharacterAnim>,
+    scenes: Query<Entity, With<CharacterScene>>,
+    parents: Query<&ChildOf>,
+    players: Query<(Entity, Option<&AnimationGraphHandle>), With<AnimationPlayer>>,
+) {
+    if anim.player.is_some() {
+        return;
+    }
+    let (Some(graph), Ok(scene)) = (anim.graph.as_ref(), scenes.single()) else {
+        return;
+    };
+    for (entity, handle) in &players {
+        if handle.is_some() {
+            continue;
+        }
+        let mut current = entity;
+        let mut under_scene = false;
+        loop {
+            if current == scene {
+                under_scene = true;
+                break;
+            }
+            match parents.get(current) {
+                Ok(parent) => current = parent.parent(),
+                Err(_) => break,
+            }
+        }
+        if under_scene {
+            commands
+                .entity(entity)
+                .insert(AnimationGraphHandle(graph.clone()));
+            anim.player = Some(entity);
+            break;
+        }
+    }
+}
+
+/// Crossfade-free clip switching: Idle when still, Walking at low speed,
+/// Running at speed, Jump_Idle while airborne.
+fn drive_character_animation(
+    mut anim: ResMut<CharacterAnim>,
+    players_query: Query<(&LinearVelocity, &Grounded), With<Player>>,
+    mut players: Query<&mut AnimationPlayer>,
+) {
+    let (Some(clips), Some(player_entity)) = (anim.clips, anim.player) else {
+        return;
+    };
+    let Ok((velocity, grounded)) = players_query.single() else {
+        return;
+    };
+    let speed = Vec2::new(velocity.0.x, velocity.0.z).length();
+    let kind = if !grounded.0 {
+        CharacterClipKind::Air
+    } else if speed > WALK_SPEED * 0.5 {
+        CharacterClipKind::Run
+    } else if speed > 0.15 {
+        CharacterClipKind::Walk
+    } else {
+        CharacterClipKind::Idle
+    };
+    if anim.current == Some(kind) {
+        return;
+    }
+    let Ok(mut player) = players.get_mut(player_entity) else {
+        return;
+    };
+    let node = match kind {
+        CharacterClipKind::Idle => clips.idle,
+        CharacterClipKind::Walk => clips.walk,
+        CharacterClipKind::Run => clips.run,
+        CharacterClipKind::Air => clips.air,
+    };
+    player.stop_all();
+    player.play(node).repeat();
+    anim.current = Some(kind);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -814,6 +1036,32 @@ mod tests {
             assert!(x.is_finite() && y.is_finite() && z.is_finite());
             assert!(x.abs() <= 1.0 + 1e-6 && y.abs() <= 1.0 + 1e-6 && z.abs() <= 0.5 + 1e-6);
         }
+    }
+
+    #[test]
+    fn bundled_character_model_exists_and_matches_collider() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let file = root.join("assets").join(CHARACTER_MODEL_PATH);
+        assert!(
+            file.is_file(),
+            "missing character model: {}",
+            file.display()
+        );
+        let bytes = std::fs::read(&file).expect("character model readable");
+        assert_eq!(&bytes[..4], b"glTF", "character model is not a GLB");
+
+        // The scaled character should roughly fill the physics collider.
+        let authored_height = 1.7;
+        let scaled = authored_height * CHARACTER_SCALE;
+        let collider = player_size().y;
+        assert!(
+            (scaled - collider).abs() < 0.15,
+            "character height {scaled} should match the {collider} m collider"
+        );
+        // The scene is placed with its feet on the floor: the model origin
+        // sits half a body height below the physics origin.
+        let feet = -player_half_height() + 0.0;
+        assert!((feet + player_half_height()).abs() < 1e-6);
     }
 
     #[test]

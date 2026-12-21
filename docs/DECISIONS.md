@@ -689,6 +689,23 @@ Important engineering decisions for `studlume`.
   avatar (already corner-rounded) and the procedural trees/rocks stay;
   props are the downloaded-model newcomers. Release metadata bumps
   `versionCode` to 41 (`versionName 0.1.0`).
+- v42 CC0 stylized models replace the remaining procedural models:
+  - Nature: Quaternius Ultimate Nature Pack (CC0, opengameart.org mirror)
+    BirchTree 1/2 and PineTree 1 for trees and Rock 1/2 for rocks, bundled
+    as glTF scenes in `assets/models/nature/` (Z-up FBX sources rotated
+    -90 deg about X on the root node at conversion time). Trees keep a
+    trunk-only collider so the player can walk under the canopy.
+  - Character: KayKit Adventurers `Rogue_Hooded.glb` (CC0, Kay
+    Lousberg; GitHub mirror of the free pack) in
+    `assets/models/character/rogue.glb`. It replaces the R6 cube model
+    once loaded (the R6 parts stay as fallback until then and are
+    despawned after), is scaled 0.82 to the 1.4 m collider and rotated
+    180 deg to face -Z like the camera. An `AnimationGraph` is built from
+    the named clips Idle/Walking_A/Running_A/Jump_Idle and switched by
+    speed/grounding, attached to the loader-spawned `AnimationPlayer`.
+  - All sources are CC0 (public domain): free for commercial use, no
+    attribution required (credited here anyway).
+  - Release metadata bumps `versionCode` to 42 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -702,7 +719,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 41`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 42`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
