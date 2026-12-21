@@ -68,6 +68,10 @@ pub struct ChatLineIndex(pub usize);
 #[derive(Component, Debug)]
 pub struct ChatLineMessage;
 
+/// Small FPS readout in the top-right corner.
+#[derive(Component, Debug)]
+pub struct DisplayingFps;
+
 #[derive(Component, Debug)]
 pub struct HealthBarFill;
 
@@ -203,7 +207,7 @@ fn top_bar(title: String) -> impl Bundle {
                     column_gap: px(8),
                     ..default()
                 },
-                children![player_chip(), clock_chip()],
+                children![player_chip(), clock_chip(), fps_chip()],
             ),
         ],
     )
@@ -230,6 +234,25 @@ fn clock_chip() -> impl Bundle {
         BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
         BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
         children![(TopBarClock, text_node("14:00", 13.0, COLOR_TEXT_DIM))],
+    )
+}
+
+fn fps_chip() -> impl Bundle {
+    (
+        Name::new("FPS Chip"),
+        Pickable::IGNORE,
+        Node {
+            height: px(28),
+            padding: UiRect::horizontal(px(9)),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(12)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
+        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
+        children![(DisplayingFps, text_node("-- FPS", 11.0, COLOR_TEXT_DIM))],
     )
 }
 
@@ -518,6 +541,54 @@ pub fn sync_hotbar_selection(
     }
 }
 
+/// FPS label updates per second.
+pub const FPS_UPDATE_HZ: f32 = 4.0;
+/// Exponential smoothing applied to each FPS sample (0..1).
+pub const FPS_SMOOTHING: f32 = 0.15;
+
+/// Blend one frame-rate sample into the running average. A non-positive
+/// average (first sample) starts from the sample itself.
+pub fn smooth_fps(average: f32, sample: f32) -> f32 {
+    if average <= 0.0 {
+        sample
+    } else {
+        average + (sample - average) * FPS_SMOOTHING
+    }
+}
+
+/// Format a frame rate for the HUD chip.
+pub fn fps_label(fps: f32) -> String {
+    format!("{:.0} FPS", fps.max(0.0))
+}
+
+/// Update the FPS chip from real frame time, smoothed and rate-limited so
+/// the text entity is only touched a few times per second.
+pub fn update_fps(
+    time: Res<Time<Real>>,
+    mut smoothed: Local<f32>,
+    mut elapsed: Local<f32>,
+    mut label: Local<String>,
+    mut texts: Query<&mut Text, With<DisplayingFps>>,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+    *smoothed = smooth_fps(*smoothed, 1.0 / dt);
+    *elapsed += dt;
+    if *elapsed < 1.0 / FPS_UPDATE_HZ && !label.is_empty() {
+        return;
+    }
+    *elapsed = 0.0;
+    let next = fps_label(*smoothed);
+    if *label != next {
+        *label = next;
+        for mut text in &mut texts {
+            text.0 = label.clone();
+        }
+    }
+}
+
 /// Mirror the lighting clock into the top bar chip. The formatted label
 /// only changes once per game minute, so the string is rebuilt (and the
 /// text node touched) only when the rounded minute actually rolls over.
@@ -721,6 +792,20 @@ mod tests {
         for slot in 0..HOTBAR_SLOT_COUNT {
             world.spawn(hotbar_slot(slot));
         }
+    }
+
+    #[test]
+    fn fps_smoothing_and_label() {
+        // First sample seeds the average.
+        assert_eq!(smooth_fps(0.0, 60.0), 60.0);
+        // Later samples move it partway toward the new value.
+        let smoothed = smooth_fps(60.0, 30.0);
+        assert!(smoothed < 60.0 && smoothed > 30.0);
+        assert!((smoothed - (60.0 - 30.0 * FPS_SMOOTHING)).abs() < 1e-5);
+
+        assert_eq!(fps_label(59.6), "60 FPS");
+        assert_eq!(fps_label(0.0), "0 FPS");
+        assert_eq!(fps_label(-5.0), "0 FPS");
     }
 
     #[test]

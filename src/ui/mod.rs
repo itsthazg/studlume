@@ -359,6 +359,7 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     hud::update_health_bar,
+                    hud::update_fps,
                     hud::update_chat_display,
                     hud::update_touch_zones,
                     touch::update_touch_overlay,

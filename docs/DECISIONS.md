@@ -706,6 +706,21 @@ Important engineering decisions for `studlume`.
   - All sources are CC0 (public domain): free for commercial use, no
     attribution required (credited here anyway).
   - Release metadata bumps `versionCode` to 42 (`versionName 0.1.0`).
+- v43 fixes after the v42 device report (oversized models, frozen
+  character, missing FPS display):
+  - The character scene was spawned but never parented to the player
+    model, so it stayed at the world origin while the player moved away;
+    it is now added as a child of `PlayerModel`. The animation graph is
+    attached to every `AnimationPlayer` under the scene (not just the
+    first), and the driver restarts after each attach.
+  - Tree/rock scales drop to 0.45..0.7 / 0.5..0.9 (the Quaternius trees
+    are ~3.6 m at scale 1) and the world is renamed from Flat Terrain to
+    **Forest** (enum variant `TemplateId::Forest`), with 40 trees and
+    14 rocks instead of 26/12.
+  - The HUD gains a small top-right FPS chip (`DisplayingFps`), updated
+    from real frame time with exponential smoothing at 4 Hz so the text
+    entity is only touched when the rounded value changes.
+  - Release metadata bumps `versionCode` to 43 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -719,7 +734,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 42`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 43`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

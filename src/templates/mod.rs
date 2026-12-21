@@ -3,8 +3,8 @@
 //!
 //! Available templates:
 //! - **Baseplate** ([`baseplate`]): the classic 512 x 20 x 512 stud gray base;
-//! - **Flat Terrain** ([`flat_terrain`]): a 512 x 4 x 512 grassy field with
-//!   deterministic cube trees and rocks;
+//! - **Forest** ([`flat_terrain`]): a 512 x 4 x 512 grassy field with
+//!   deterministic stylized trees, rocks and props;
 //! - **Obby** ([`obby`]): a floating obstacle course with checkpoints, flags,
 //!   respawning and a finish pad.
 //!
@@ -48,21 +48,17 @@ pub struct TemplateEntity;
 pub enum TemplateId {
     #[default]
     Baseplate,
-    FlatTerrain,
+    Forest,
     Obby,
 }
 
 impl TemplateId {
-    pub const ALL: [TemplateId; 3] = [
-        TemplateId::Baseplate,
-        TemplateId::FlatTerrain,
-        TemplateId::Obby,
-    ];
+    pub const ALL: [TemplateId; 3] = [TemplateId::Baseplate, TemplateId::Forest, TemplateId::Obby];
 
     pub const fn name(self) -> &'static str {
         match self {
             TemplateId::Baseplate => "Baseplate",
-            TemplateId::FlatTerrain => "Flat Terrain",
+            TemplateId::Forest => "Forest",
             TemplateId::Obby => "Obby",
         }
     }
@@ -70,7 +66,7 @@ impl TemplateId {
     pub const fn description(self) -> &'static str {
         match self {
             TemplateId::Baseplate => "Classic 512 x 512 gray baseplate.",
-            TemplateId::FlatTerrain => "Grassy field with cube trees and rocks.",
+            TemplateId::Forest => "Stylized forest with trees, rocks and props.",
             TemplateId::Obby => "Jump across floating pads and reach the finish.",
         }
     }
@@ -149,7 +145,7 @@ pub fn stand_on_surface(surface_center: Vec3) -> Vec3 {
 pub const GRID_TILE_STUDS: f32 = 8.0;
 
 /// Painted grass textures (FreeStylized royalty-free PBR set, downscaled
-/// to 512 px) used by the Flat Terrain floor instead of the tinted grid.
+/// to 512 px) used by the Forest floor instead of the tinted grid.
 pub const GRASS_COLOR_PATH: &str = "textures/grass_color.png";
 /// OpenGL-convention normal map matching [`GRASS_COLOR_PATH`].
 pub const GRASS_NORMAL_PATH: &str = "textures/grass_normal.png";
@@ -159,7 +155,7 @@ pub const GRASS_NORMAL_PATH: &str = "textures/grass_normal.png";
 pub const BASEPLATE_TEXTURE_PATH: &str = "textures/baseplate.png";
 
 /// Downloaded stylized prop scenes (FreeStylized royalty-free FBX packs
-/// converted to glTF with 512 px textures) scattered over Flat Terrain.
+/// converted to glTF with 512 px textures) scattered over Forest.
 pub const BARREL_MODEL_PATH: &str = "models/barrel/barrel.gltf";
 /// Stone bench prop scene; see [`BARREL_MODEL_PATH`].
 pub const BENCH_MODEL_PATH: &str = "models/bench/bench.gltf";
@@ -230,7 +226,7 @@ pub fn grid_material(
     })
 }
 
-/// Create the Flat Terrain floor material from the painted grass PBR
+/// Create the Forest floor material from the painted grass PBR
 /// maps, tiled at the same rate as the procedural grid floors.
 pub fn grass_material(
     materials: &mut Assets<StandardMaterial>,
@@ -456,7 +452,7 @@ fn spawn_template_world(
 ) {
     match id {
         TemplateId::Baseplate => baseplate::spawn_baseplate(commands, assets),
-        TemplateId::FlatTerrain => flat_terrain::spawn_flat_terrain(commands, assets),
+        TemplateId::Forest => flat_terrain::spawn_flat_terrain(commands, assets),
         TemplateId::Obby => obby::spawn_obby(commands, assets, materials),
     }
 }
@@ -581,7 +577,7 @@ mod tests {
     #[test]
     fn bundled_grass_textures_exist() {
         // Guards against committing the loader without the assets (the
-        // Flat Terrain floor would render with a missing texture).
+        // Forest floor would render with a missing texture).
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         for path in [GRASS_COLOR_PATH, GRASS_NORMAL_PATH] {
             let file = root.join("assets").join(path);
@@ -641,7 +637,7 @@ mod tests {
         assert_eq!(obby.next_index(), Some(0));
         assert!(!obby.is_finished());
 
-        for id in [TemplateId::Baseplate, TemplateId::FlatTerrain] {
+        for id in [TemplateId::Baseplate, TemplateId::Forest] {
             let progress = initial_progress(id);
             assert_eq!(progress.total(), 0);
             assert_eq!(progress.next_index(), None);

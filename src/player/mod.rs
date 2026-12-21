@@ -777,7 +777,9 @@ struct CharacterAnim {
     clips: Option<CharacterClips>,
     graph: Option<Handle<AnimationGraph>>,
     current: Option<CharacterClipKind>,
-    player: Option<Entity>,
+    /// Animation players inside the spawned character scene (the glTF
+    /// loader may create one per animation root).
+    players: Vec<Entity>,
 }
 
 #[derive(Clone, Copy)]
@@ -850,17 +852,24 @@ fn spawn_character_scene(
     anim.graph = Some(graphs.add(graph));
     anim.clips = Some(clips);
 
-    commands.spawn((
-        Name::new("KayKit Character"),
-        CharacterScene,
-        WorldAssetRoot(scene.clone()),
-        Transform::from_xyz(0.0, -player_half_height(), 0.0)
-            .with_rotation(Quat::from_rotation_y(CHARACTER_FACING_YAW))
-            .with_scale(Vec3::splat(CHARACTER_SCALE)),
-    ));
+    // Parent the scene under the player model: the model is what the
+    // movement systems move/turn, so an unparented scene would stand still
+    // at the world origin.
+    let character_entity = commands
+        .spawn((
+            Name::new("KayKit Character"),
+            CharacterScene,
+            WorldAssetRoot(scene.clone()),
+            Transform::from_xyz(0.0, -player_half_height(), 0.0)
+                .with_rotation(Quat::from_rotation_y(CHARACTER_FACING_YAW))
+                .with_scale(Vec3::splat(CHARACTER_SCALE)),
+        ))
+        .id();
+    commands.entity(model).add_child(character_entity);
 
     // Remove every existing child of the model (the R6 cube parts) now that
-    // the character scene replaces them.
+    // the character scene replaces them. The new scene is not a child yet
+    // at this point (its spawn is deferred), so this only hits the R6 parts.
     if let Ok(children) = children.get(model) {
         for child in children.iter() {
             commands.entity(child).despawn();
@@ -880,14 +889,11 @@ fn attach_character_animation_graph(
     parents: Query<&ChildOf>,
     players: Query<(Entity, Option<&AnimationGraphHandle>), With<AnimationPlayer>>,
 ) {
-    if anim.player.is_some() {
-        return;
-    }
-    let (Some(graph), Ok(scene)) = (anim.graph.as_ref(), scenes.single()) else {
+    let (Some(graph), Ok(scene)) = (anim.graph.clone(), scenes.single()) else {
         return;
     };
     for (entity, handle) in &players {
-        if handle.is_some() {
+        if handle.is_some() || anim.players.contains(&entity) {
             continue;
         }
         let mut current = entity;
@@ -906,8 +912,9 @@ fn attach_character_animation_graph(
             commands
                 .entity(entity)
                 .insert(AnimationGraphHandle(graph.clone()));
-            anim.player = Some(entity);
-            break;
+            anim.players.push(entity);
+            // Restart the driver so the newly available player gets a clip.
+            anim.current = None;
         }
     }
 }
@@ -919,9 +926,12 @@ fn drive_character_animation(
     players_query: Query<(&LinearVelocity, &Grounded), With<Player>>,
     mut players: Query<&mut AnimationPlayer>,
 ) {
-    let (Some(clips), Some(player_entity)) = (anim.clips, anim.player) else {
+    let Some(clips) = anim.clips else {
         return;
     };
+    if anim.players.is_empty() {
+        return;
+    }
     let Ok((velocity, grounded)) = players_query.single() else {
         return;
     };
@@ -938,17 +948,18 @@ fn drive_character_animation(
     if anim.current == Some(kind) {
         return;
     }
-    let Ok(mut player) = players.get_mut(player_entity) else {
-        return;
-    };
     let node = match kind {
         CharacterClipKind::Idle => clips.idle,
         CharacterClipKind::Walk => clips.walk,
         CharacterClipKind::Run => clips.run,
         CharacterClipKind::Air => clips.air,
     };
-    player.stop_all();
-    player.play(node).repeat();
+    for player_entity in &anim.players {
+        if let Ok(mut player) = players.get_mut(*player_entity) {
+            player.stop_all();
+            player.play(node).repeat();
+        }
+    }
     anim.current = Some(kind);
 }
 

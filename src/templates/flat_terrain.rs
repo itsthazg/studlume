@@ -1,5 +1,6 @@
-//! Flat Terrain template: a 512 x 4 x 512 stud grassy floor with its top
-//! surface at `y = 0`, decorated with deterministic cube trees and rocks.
+//! Forest template: a 512 x 4 x 512 stud grassy floor with its top
+//! surface at `y = 0`, decorated with deterministic stylized trees, rocks
+//! and downloaded props.
 //!
 //! All decoration positions come from a fixed-seed generator
 //! ([`flat_terrain_props`]) and leave a clear circle around the spawn point at
@@ -17,9 +18,11 @@ pub const FLAT_TERRAIN_WIDTH_STUDS: f32 = 512.0;
 pub const FLAT_TERRAIN_HEIGHT_STUDS: f32 = 4.0;
 pub const FLAT_TERRAIN_DEPTH_STUDS: f32 = 512.0;
 
-/// Number of deterministic decorations.
-pub const TREE_COUNT: usize = 26;
-pub const ROCK_COUNT: usize = 12;
+/// Number of deterministic decorations. Denser than a plain field so the
+/// Forest world reads as a wood, but still a handful of scene instances
+/// per look direction after frustum culling.
+pub const TREE_COUNT: usize = 40;
+pub const ROCK_COUNT: usize = 14;
 
 /// Props are scattered inside `[-PROP_LIMIT_STUDS, PROP_LIMIT_STUDS]` on both
 /// horizontal axes, outside [`SPAWN_CLEAR_RADIUS_STUDS`] around the origin and
@@ -44,8 +47,11 @@ pub const TREE_TRUNK_COLLIDER: Vec3 = Vec3::new(0.16, 1.0, 0.16);
 /// average bulk of the two rock models.
 pub const ROCK_COLLIDER_HALF: Vec3 = Vec3::new(0.25, 0.3, 0.25);
 
-pub const TREE_SCALE_RANGE: (f32, f32) = (0.85, 1.30);
-pub const ROCK_SCALE_RANGE: (f32, f32) = (0.65, 1.35);
+/// Scale ranges for the downloaded models: the Quaternius trees are ~3.6 m
+/// tall at scale 1, so 0.45..0.7 yields 1.6..2.5 m trees (roughly one to
+/// two player heights) instead of towering over the world.
+pub const TREE_SCALE_RANGE: (f32, f32) = (0.45, 0.70);
+pub const ROCK_SCALE_RANGE: (f32, f32) = (0.50, 0.90);
 
 const PROP_SEED: u32 = 0x0BB1_5EED;
 const MAX_PLACEMENT_ATTEMPTS: usize = 64;
@@ -102,7 +108,7 @@ fn placement_is_free(x: f32, z: f32, placed: &[FlatProp]) -> bool {
         .any(|prop| Vec2::new(prop.x_studs - x, prop.z_studs - z).length() < PROP_MIN_SPACING_STUDS)
 }
 
-/// Build the deterministic list of trees and rocks for Flat Terrain.
+/// Build the deterministic list of trees and rocks for Forest.
 pub fn flat_terrain_props() -> Vec<FlatProp> {
     let mut rng = DeterministicRng::new(PROP_SEED);
     let mut props = Vec::with_capacity(TREE_COUNT + ROCK_COUNT);
@@ -152,7 +158,7 @@ pub fn flat_terrain_props() -> Vec<FlatProp> {
     props
 }
 
-/// Kinds of downloaded stylized props scattered over the Flat Terrain.
+/// Kinds of downloaded stylized props scattered over the Forest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecorKind {
     Barrel,
@@ -169,7 +175,7 @@ pub struct DecorProp {
     pub rotation: f32,
 }
 
-/// Number of barrel/bench decorations on the Flat Terrain.
+/// Number of barrel/bench decorations on the Forest.
 pub const DECOR_BARREL_COUNT: usize = 3;
 pub const DECOR_BENCH_COUNT: usize = 2;
 
@@ -281,7 +287,7 @@ pub(super) fn spawn_flat_terrain(commands: &mut Commands, assets: &TemplateAsset
         FLAT_TERRAIN_DEPTH_STUDS,
     );
     commands.spawn((
-        Name::new("Flat Terrain Floor"),
+        Name::new("Forest Floor"),
         TemplateEntity,
         Mesh3d(assets.flat_terrain_mesh.clone()),
         MeshMaterial3d(assets.flat_terrain_material.clone()),
