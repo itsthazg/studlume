@@ -643,6 +643,17 @@ Important engineering decisions for `studlume`.
   0.5 s of `boot_secs`; the existing black-overlay crossfade then hands
   over to the loading screen. Release metadata bumps `versionCode` to
   36 (`versionName 0.1.0`).
+- v38 graphics API selection (OpenGL ES / Vulkan) in the pause menu:
+  `GraphicsApiSetting` cycles Auto -> Vulkan -> OpenGL ES; the choice is
+  persisted to `graphics-api.txt` (app external files dir on Android,
+  user config dir elsewhere) and read in `main()` before the render
+  plugin is built, because wgpu backends are fixed at creation — changes
+  apply on the next launch and the button/chat line say so. Explicit
+  preferences override the platform defaults in `platform_backends`;
+  Auto keeps them (GLES on Android/Linux, DX12 on Windows). On Android
+  the GLES shader patches and constrained limits stay in place under
+  Vulkan too (harmless there, and they keep one code path). Release
+  metadata bumps `versionCode` to 38 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -656,7 +667,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 37`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 38`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

@@ -301,6 +301,9 @@ pub enum PauseAction {
     ToggleDayCycle,
     /// Cycle the display tone mapping curve.
     CycleToneMapping,
+    /// Cycle the graphics API preference (Auto/OpenGL ES/Vulkan); applies
+    /// on the next app launch because the backend is fixed at startup.
+    CycleGraphicsApi,
     /// Cycle the camera look sensitivity preset.
     CycleSensitivity,
     /// Toggle inverted vertical camera look.
@@ -398,6 +401,7 @@ fn on_pause_action(
     mut load_template_requests: MessageWriter<LoadTemplate>,
     mut lighting: ResMut<Lighting>,
     mut camera_settings: ResMut<CameraSettings>,
+    mut graphics_api: ResMut<crate::GraphicsApiSetting>,
     mut chat: ResMut<ChatLog>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -437,6 +441,14 @@ fn on_pause_action(
         }
         PauseAction::CycleToneMapping => {
             lighting.tone_mapping = lighting.tone_mapping.cycle();
+        }
+        PauseAction::CycleGraphicsApi => {
+            graphics_api.preference = crate::cycle_graphics_preference(graphics_api.preference);
+            crate::save_graphics_api(graphics_api.preference);
+            chat.push(
+                "System",
+                format!("Graphics API: {} (restart to apply)", graphics_api.label()),
+            );
         }
         PauseAction::CycleSensitivity => {
             camera_settings.cycle_sensitivity();

@@ -62,9 +62,131 @@ pub enum GameSet {
     Ui,
 }
 
-/// Renderer backend per platform: OpenGL ES (latest supported) on Android,
-/// OpenGL on Linux PCs, DirectX 12 on Windows PCs, engine default elsewhere.
-fn platform_backends() -> Option<Backends> {
+/// Graphics API selectable from the pause menu.
+///
+/// The backend is fixed at renderer creation, so a change is persisted to
+/// `graphics-api.txt` and takes effect on the next app launch; the pause
+/// menu says so when it is cycled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphicsApi {
+    /// OpenGL ES on Android (wgpu GL backend), OpenGL on desktop.
+    OpenGlEs,
+    /// Vulkan (wgpu Vulkan backend) where the device/driver exposes it.
+    Vulkan,
+}
+
+impl GraphicsApi {
+    pub fn label(self) -> &'static str {
+        match self {
+            GraphicsApi::OpenGlEs => "OpenGL ES",
+            GraphicsApi::Vulkan => "Vulkan",
+        }
+    }
+
+    /// Short token persisted in `graphics-api.txt`.
+    pub fn token(self) -> &'static str {
+        match self {
+            GraphicsApi::OpenGlEs => "gles",
+            GraphicsApi::Vulkan => "vulkan",
+        }
+    }
+
+    pub fn backend(self) -> Backends {
+        match self {
+            GraphicsApi::OpenGlEs => Backends::GL,
+            GraphicsApi::Vulkan => Backends::VULKAN,
+        }
+    }
+}
+
+/// Parse a persisted graphics API token; anything unrecognized (including
+/// "auto") means "platform default".
+pub fn parse_graphics_api(contents: &str) -> Option<GraphicsApi> {
+    match contents.trim().to_ascii_lowercase().as_str() {
+        "vulkan" | "vk" => Some(GraphicsApi::Vulkan),
+        "gles" | "gl" | "opengl" | "opengl es" | "opengles" => Some(GraphicsApi::OpenGlEs),
+        _ => None,
+    }
+}
+
+/// Next preference in the pause-menu cycle: Auto -> Vulkan -> OpenGL ES.
+pub fn cycle_graphics_preference(current: Option<GraphicsApi>) -> Option<GraphicsApi> {
+    match current {
+        None => Some(GraphicsApi::Vulkan),
+        Some(GraphicsApi::Vulkan) => Some(GraphicsApi::OpenGlEs),
+        Some(GraphicsApi::OpenGlEs) => None,
+    }
+}
+
+/// Player-chosen graphics API preference (`None` = platform default).
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GraphicsApiSetting {
+    pub preference: Option<GraphicsApi>,
+}
+
+impl GraphicsApiSetting {
+    pub fn label(&self) -> &'static str {
+        match self.preference {
+            Some(api) => api.label(),
+            None => "Auto",
+        }
+    }
+}
+
+/// Preference file: inside the app-specific external files dir on Android
+/// (same place as the crash log), under the user config dir elsewhere.
+fn graphics_api_file() -> Option<std::path::PathBuf> {
+    if cfg!(target_os = "android") {
+        let storage = std::env::var("EXTERNAL_STORAGE").ok()?;
+        Some(
+            std::path::PathBuf::from(storage)
+                .join("Android/data/dev.itsthazg.studlume/files/graphics-api.txt"),
+        )
+    } else if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        Some(std::path::PathBuf::from(xdg).join("studlume/graphics-api.txt"))
+    } else if let Ok(home) = std::env::var("HOME") {
+        Some(std::path::PathBuf::from(home).join(".config/studlume/graphics-api.txt"))
+    } else {
+        None
+    }
+}
+
+fn load_graphics_api_from(path: &std::path::Path) -> Option<GraphicsApi> {
+    let contents = std::fs::read_to_string(path).ok()?;
+    parse_graphics_api(&contents)
+}
+
+fn save_graphics_api_to(
+    path: &std::path::Path,
+    preference: Option<GraphicsApi>,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let token = preference.map_or("auto", GraphicsApi::token);
+    std::fs::write(path, format!("{token}\n"))
+}
+
+/// Load the persisted graphics API preference, if any.
+pub fn load_graphics_api() -> Option<GraphicsApi> {
+    graphics_api_file().and_then(|path| load_graphics_api_from(&path))
+}
+
+/// Persist the graphics API preference for the next launch. Failures are
+/// silent, matching the crash-log writer: the setting simply does not stick.
+pub fn save_graphics_api(preference: Option<GraphicsApi>) {
+    if let Some(path) = graphics_api_file() {
+        let _ = save_graphics_api_to(&path, preference);
+    }
+}
+
+/// Renderer backend: an explicit player preference wins; otherwise the
+/// platform default (OpenGL ES on Android, OpenGL on Linux PCs, DirectX 12
+/// on Windows PCs, engine default elsewhere).
+fn platform_backends(preference: Option<GraphicsApi>) -> Option<Backends> {
+    if let Some(api) = preference {
+        return Some(api.backend());
+    }
     if cfg!(target_os = "android") || cfg!(target_os = "linux") {
         Some(Backends::GL)
     } else if cfg!(target_os = "windows") {
@@ -476,6 +598,8 @@ pub fn main() {
     } else {
         WinitSettings::game()
     };
+    let graphics_preference = load_graphics_api();
+    log_milestone(&format!("MAIN graphics_api={graphics_preference:?}"));
 
     let mut default_plugins = DefaultPlugins
         .set(WindowPlugin {
@@ -493,7 +617,7 @@ pub fn main() {
     {
         default_plugins = default_plugins.disable::<bevy::gilrs::GilrsPlugin>();
     }
-    if let Some(backends) = platform_backends() {
+    if let Some(backends) = platform_backends(graphics_preference) {
         let mut wgpu_settings = WgpuSettings {
             backends: Some(backends),
             // Automatic lets the driver pick the highest OpenGL ES 3.x
@@ -513,6 +637,9 @@ pub fn main() {
     let mut app = App::new();
     app.add_plugins(default_plugins)
         .insert_resource(winit_settings)
+        .insert_resource(GraphicsApiSetting {
+            preference: graphics_preference,
+        })
         .init_state::<AppState>()
         .insert_resource(ClearColor(Color::srgb(0.42, 0.62, 0.88)))
         .add_plugins(PhysicsPlugins::default())
@@ -551,6 +678,53 @@ pub fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphics_api_parsing_and_cycle() {
+        assert_eq!(parse_graphics_api("vulkan\n"), Some(GraphicsApi::Vulkan));
+        assert_eq!(parse_graphics_api(" VK "), Some(GraphicsApi::Vulkan));
+        assert_eq!(parse_graphics_api("gles"), Some(GraphicsApi::OpenGlEs));
+        assert_eq!(parse_graphics_api("OpenGL ES"), Some(GraphicsApi::OpenGlEs));
+        assert_eq!(parse_graphics_api("auto"), None);
+        assert_eq!(parse_graphics_api(""), None);
+        assert_eq!(parse_graphics_api("metal"), None);
+
+        assert_eq!(cycle_graphics_preference(None), Some(GraphicsApi::Vulkan));
+        assert_eq!(
+            cycle_graphics_preference(Some(GraphicsApi::Vulkan)),
+            Some(GraphicsApi::OpenGlEs)
+        );
+        assert_eq!(cycle_graphics_preference(Some(GraphicsApi::OpenGlEs)), None);
+
+        assert_eq!(GraphicsApi::OpenGlEs.backend(), Backends::GL);
+        assert_eq!(GraphicsApi::Vulkan.backend(), Backends::VULKAN);
+        assert_eq!(GraphicsApiSetting { preference: None }.label(), "Auto");
+        assert_eq!(
+            GraphicsApiSetting {
+                preference: Some(GraphicsApi::Vulkan)
+            }
+            .label(),
+            "Vulkan"
+        );
+    }
+
+    #[test]
+    fn graphics_api_preference_roundtrips_through_file() {
+        let path =
+            std::env::temp_dir().join(format!("studlume-graphics-api-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        save_graphics_api_to(&path, Some(GraphicsApi::Vulkan)).expect("save vulkan");
+        assert_eq!(load_graphics_api_from(&path), Some(GraphicsApi::Vulkan));
+
+        save_graphics_api_to(&path, Some(GraphicsApi::OpenGlEs)).expect("save gles");
+        assert_eq!(load_graphics_api_from(&path), Some(GraphicsApi::OpenGlEs));
+
+        save_graphics_api_to(&path, None).expect("save auto");
+        assert_eq!(load_graphics_api_from(&path), None);
+
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn android_limits_select_uniform_buffer_path() {

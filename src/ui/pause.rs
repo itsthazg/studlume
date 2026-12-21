@@ -60,6 +60,7 @@ pub enum PauseValueLabel {
     Time,
     DayCycle,
     ToneMapping,
+    GraphicsApi,
     Sensitivity,
     InvertY,
 }
@@ -126,12 +127,17 @@ struct PauseValues {
     time: String,
     day_cycle: &'static str,
     tone_mapping: &'static str,
+    graphics_api: String,
     sensitivity: String,
     invert_y: &'static str,
 }
 
 impl PauseValues {
-    fn read(lighting: &Lighting, camera: &CameraSettings) -> Self {
+    fn read(
+        lighting: &Lighting,
+        camera: &CameraSettings,
+        graphics_api: &crate::GraphicsApiSetting,
+    ) -> Self {
         Self {
             quality: lighting.quality.label(),
             time: lighting.clock_label(),
@@ -141,6 +147,7 @@ impl PauseValues {
                 "Off"
             },
             tone_mapping: lighting.tone_mapping.label(),
+            graphics_api: format!("{} (restart)", graphics_api.label()),
             sensitivity: format!("{:.1}x", camera.sensitivity_multiplier),
             invert_y: if camera.invert_y { "On" } else { "Off" },
         }
@@ -148,6 +155,7 @@ impl PauseValues {
 }
 
 /// Spawn the pause menu when the game enters [`AppState::Paused`].
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_pause_menu(
     mut commands: Commands,
     lighting: Res<Lighting>,
@@ -156,13 +164,14 @@ pub fn spawn_pause_menu(
     current: Res<CurrentTemplate>,
     active_tab: Res<PauseTab>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    graphics_api: Res<crate::GraphicsApiSetting>,
 ) {
     let window_width = windows
         .single()
         .map(|window| window.width())
         .unwrap_or(1280.0);
     let two_columns = pause_menu_two_columns(window_width);
-    let values = PauseValues::read(&lighting, &camera_settings);
+    let values = PauseValues::read(&lighting, &camera_settings, &graphics_api);
     let current_id = current.0;
     let active = *active_tab;
 
@@ -555,6 +564,12 @@ fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValue
         values.tone_mapping.to_owned(),
         PauseAction::CycleToneMapping,
     ));
+    parent.spawn(setting_button(
+        "Graphics API",
+        PauseValueLabel::GraphicsApi,
+        values.graphics_api.clone(),
+        PauseAction::CycleGraphicsApi,
+    ));
 }
 
 fn spawn_controls_section(parent: &mut ChildSpawnerCommands, values: &PauseValues) {
@@ -662,6 +677,7 @@ fn controls_hint() -> impl Bundle {
 pub fn update_pause_values(
     lighting: Res<Lighting>,
     camera_settings: Res<CameraSettings>,
+    graphics_api: Res<crate::GraphicsApiSetting>,
     mut labels: Query<(&PauseValueLabel, &mut Text)>,
 ) {
     for (label, mut text) in &mut labels {
@@ -676,6 +692,9 @@ pub fn update_pause_values(
                 }
             }
             PauseValueLabel::ToneMapping => lighting.tone_mapping.label().to_owned(),
+            PauseValueLabel::GraphicsApi => {
+                format!("{} (restart)", graphics_api.label())
+            }
             PauseValueLabel::Sensitivity => {
                 format!("{:.1}x", camera_settings.sensitivity_multiplier)
             }
@@ -759,16 +778,18 @@ mod tests {
     fn pause_values_reflect_lighting() {
         let mut lighting = Lighting::default();
         let camera = CameraSettings::default();
-        let values = PauseValues::read(&lighting, &camera);
+        let graphics_api = crate::GraphicsApiSetting { preference: None };
+        let values = PauseValues::read(&lighting, &camera, &graphics_api);
         assert_eq!(values.quality, lighting.quality.label());
         assert_eq!(values.time, lighting.clock_label());
         assert_eq!(values.day_cycle, "On");
         assert_eq!(values.tone_mapping, "ACES");
+        assert_eq!(values.graphics_api, "Auto (restart)");
         assert_eq!(values.sensitivity, "1.0x");
         assert_eq!(values.invert_y, "Off");
 
         lighting.day_cycle_hours_per_second = 0.0;
-        let values = PauseValues::read(&lighting, &camera);
+        let values = PauseValues::read(&lighting, &camera, &graphics_api);
         assert_eq!(values.day_cycle, "Off");
     }
 }
