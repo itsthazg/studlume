@@ -203,8 +203,8 @@ fn spawn_camera(mut commands: Commands) {
             DistanceFog::default(),
             // Volumetric light shafts are inserted/removed by the lighting
             // plugin: only on presets where the pass runs, and only while the
-            // sun actually lights the fog (not at night or on Android
-            // Low/Medium).
+            // sun actually lights the fog (not at night, and not on Android
+            // Low).
             Projection::Perspective(PerspectiveProjection {
                 fov: CAMERA_FOV_DEGREES.to_radians(),
                 ..default()
@@ -219,9 +219,11 @@ fn spawn_camera(mut commands: Commands) {
         .insert_if(bevy::camera::Hdr, || !cfg!(target_os = "android"))
         // The default Gaussian shadow filter taps the shadow map 9 times
         // per lit fragment (18 in cascade overlap zones). On Android GLES
-        // use the single hardware-PCF tap instead; at phone pixel densities
-        // the harder shadow edges are acceptable and the main pass gets
-        // dramatically cheaper. Desktop keeps Gaussian.
+        // start with the single hardware-PCF tap instead; at phone pixel
+        // densities the harder shadow edges are acceptable and the main
+        // pass gets dramatically cheaper. The lighting plugin removes this
+        // component on the High preset (Gaussian there); desktop always
+        // uses the engine default (Gaussian).
         .insert_if(ShadowFilteringMethod::Hardware2x2, || {
             cfg!(target_os = "android")
         });

@@ -3,10 +3,12 @@
 //!
 //! Every `TextFont` in the app uses the engine default font source (the
 //! font asset at [`AssetId::default()`]). [`assign_app_font`] rewrites
-//! those to an explicit handle of Baloo2-Regular once the face is loaded
+//! those to an explicit handle of Baloo2-Medium once the face is loaded
 //! and registered, so all existing text renders in Baloo 2 without
-//! per-call-site changes. The other weights are loaded and kept alive in
-//! [`AppFonts`] so headings can adopt them later without new plumbing.
+//! per-call-site changes. Medium is the default UI face: at small HUD
+//! sizes its strokes stay legible where Regular thins out. The other
+//! weights are loaded and kept alive in [`AppFonts`] so headings can
+//! adopt them later without new plumbing.
 //!
 //! Replacing the asset inside the default slot instead (the first v32
 //! approach) loses all text: the engine registers font faces into its
@@ -86,12 +88,12 @@ fn is_default_font_source(source: &FontSource) -> bool {
     matches!(source, FontSource::Handle(handle) if handle.id() == AssetId::default())
 }
 
-/// Point every default-sourced [`TextFont`] at Baloo2-Regular.
+/// Point every default-sourced [`TextFont`] at Baloo2-Medium.
 ///
 /// Runs every frame but is a no-op for already-assigned text: spawned nodes
 /// (HUD respawns, pause menu) start on the default source and are picked
 /// up here within a frame, rendering in the embedded font until then.
-/// Assignment waits until the Regular face is loaded *and* registered
+/// Assignment waits until the Medium face is loaded *and* registered
 /// (its collection alias is set by the text plugin), because layout
 /// resolves handles through that alias — assigning earlier would resolve
 /// to an empty family name and render nothing. A failed load likewise
@@ -104,13 +106,13 @@ fn assign_app_font(
     mut text_fonts: Query<&mut TextFont>,
     mut logged_failure: Local<bool>,
 ) {
-    let regular_ready = fonts
-        .get(&app_fonts.regular)
+    let medium_ready = fonts
+        .get(&app_fonts.medium)
         .is_some_and(|font| !font.alias.is_empty());
-    if !regular_ready {
+    if !medium_ready {
         if !*logged_failure
             && matches!(
-                asset_server.get_load_state(app_fonts.regular.id()),
+                asset_server.get_load_state(app_fonts.medium.id()),
                 Some(LoadState::Failed(_))
             )
         {
@@ -121,7 +123,7 @@ fn assign_app_font(
     }
     for mut text_font in &mut text_fonts {
         if is_default_font_source(&text_font.font) {
-            text_font.font = FontSource::Handle(app_fonts.regular.clone());
+            text_font.font = FontSource::Handle(app_fonts.medium.clone());
         }
     }
 }
@@ -196,30 +198,30 @@ mod tests {
     fn assign_app_font_rewrites_default_text_font() {
         use bevy::ecs::system::RunSystemOnce;
 
-        // A registered Baloo2-Regular (alias set, as the text plugin leaves
+        // A registered Baloo2-Medium (alias set, as the text plugin leaves
         // it) plus one default-sourced TextFont: after the system runs the
-        // text font must point at the Regular face, never at the default
+        // text font must point at the Medium face, never at the default
         // slot.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let bytes = std::fs::read(root.join("assets").join(FONT_REGULAR_PATH))
-            .expect("Baloo2-Regular readable");
+        let bytes = std::fs::read(root.join("assets").join(FONT_MEDIUM_PATH))
+            .expect("Baloo2-Medium readable");
 
         let mut app = App::new();
         app.add_plugins(bevy::asset::AssetPlugin::default());
         app.init_resource::<Assets<Font>>();
-        let regular = {
+        let medium = {
             let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
             let handle = fonts.add(Font::from_bytes(bytes));
             let alias = format!("asset_id:{:?}", handle.id());
             fonts
                 .get_mut(handle.id())
-                .expect("regular face present")
+                .expect("medium face present")
                 .alias = alias;
             handle
         };
         app.world_mut().insert_resource(AppFonts {
-            regular: regular.clone(),
-            medium: Handle::default(),
+            regular: Handle::default(),
+            medium: medium.clone(),
             semibold: Handle::default(),
             bold: Handle::default(),
             extrabold: Handle::default(),
@@ -236,8 +238,8 @@ mod tests {
             .expect("text font present");
         assert_eq!(
             text_font.font,
-            FontSource::Handle(regular),
-            "default-sourced text must be reassigned to Baloo2-Regular"
+            FontSource::Handle(medium),
+            "default-sourced text must be reassigned to Baloo2-Medium"
         );
     }
 }

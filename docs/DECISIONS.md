@@ -593,6 +593,26 @@ Important engineering decisions for `studlume`.
   every state — explicit handle, embedded fallback, or failed load. Unit
   tests cover default-source detection and the rewrite. Release metadata
   bumps `versionCode` to 33 (`versionName 0.1.0`).
+- v34 device-feedback pass (font weight, blurry High sky/shadows, dark
+  image, invisible volumetric light):
+  - The default UI face is now Baloo2-**Medium** instead of Regular:
+    Regular thins out at small HUD sizes on device; Medium stays legible.
+    Assignment still goes through explicit handles (`AppFonts.medium`).
+  - Sky face sizes are no longer shrunk on Android: 32/64/96 px on every
+    platform (Android was 32/48/64, which made clouds visibly blurred
+    even on High). Android rebuild intervals become 1.5/1.2/0.8 s to
+    budget the larger faces.
+  - Shadow filtering follows the preset on Android: Hardware2x2 on
+    Low/Medium, Gaussian (component removed) on High, so the preset users
+    pick for shadow quality gets the smoother 9-tap filter.
+  - Overall exposure rises by +0.45 stops (default `Lighting.exposure`):
+    the v31 ratio fix was correct but the result read too dark on device.
+  - Volumetric light is strengthened and raymarched from Medium up on
+    Android (Medium 6 steps, High 12, was 0/6): scattering 0.14 -> 0.22,
+    light gain 5.3 -> 9.0 (in-scattering ~0.015/m, ~2.7x the v31 value;
+    noon extinction ~0.0017/m still keeps >85% background on the worst
+    ray), jitter 0.5 -> 0.25 for crisper shafts. Release metadata bumps
+    `versionCode` to 34 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -606,7 +626,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 33`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 34`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

@@ -24,7 +24,7 @@ use bevy::{
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     light::{
         CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, FogVolume,
-        Skybox, VolumetricFog, VolumetricLight,
+        ShadowFilteringMethod, Skybox, VolumetricFog, VolumetricLight,
     },
     material::AlphaMode,
     pbr::ScreenSpaceAmbientOcclusion,
@@ -68,19 +68,24 @@ pub fn fog_density(amount: f32) -> f32 {
 /// Volumetric fog density at full daylight (zero at night, ramps with `day`).
 ///
 /// The fog cube's extinction coefficient is
-/// `density * (absorption + scattering)` — about `0.001125 /m` at noon, so a
-/// ray crossing the whole High-quality cube (88 m) loses under ten percent of
-/// the background light. Scattering and `light_intensity` are tuned instead
-/// to keep the sun's light shafts bright without darkening the scene.
+/// `density * (absorption + scattering)` — about `0.0017 /m` at noon, so a
+/// ray crossing the whole High-quality cube (80 m) loses about 13% of the
+/// background light. Scattering and `light_intensity` carry the shaft
+/// brightness instead: in-scattering per meter is
+/// `density * scattering * light_intensity` (~0.015), roughly triple the
+/// v31 tuning whose shafts were too faint to read on device.
 pub const FOG_VOLUME_DENSITY: f32 = 0.0075;
 /// Volumetric fog absorption coefficient.
 pub const FOG_VOLUME_ABSORPTION: f32 = 0.01;
 /// Volumetric fog scattering coefficient.
-pub const FOG_VOLUME_SCATTERING: f32 = 0.14;
+pub const FOG_VOLUME_SCATTERING: f32 = 0.22;
 /// Henyey-Greenstein asymmetry: positive values brighten fog toward the sun.
 pub const FOG_VOLUME_ASYMMETRY: f32 = 0.6;
 /// Artistic gain applied to the sun's in-scattering inside the fog.
-pub const FOG_VOLUME_LIGHT_INTENSITY: f32 = 5.3;
+pub const FOG_VOLUME_LIGHT_INTENSITY: f32 = 9.0;
+/// Raymarch start jitter (`0..=1`): low values keep shafts crisp instead
+/// of trading them for animated noise.
+pub const FOG_VOLUME_JITTER: f32 = 0.25;
 
 /// Half the side length of the camera-following volumetric fog cube, in
 /// meters. Kept inside the sun's shadow cascades so every raymarch sample can
@@ -228,14 +233,13 @@ impl QualityPreset {
 
     /// Edge length of each cubemap sky face, in pixels.
     pub fn sky_face_size(self) -> u32 {
+        // Same face sizes on every platform: shrinking Android faces made
+        // the sky (clouds especially) visibly blurred even on High.
+        // Phones pay with rebuild time instead, budgeted by
+        // `sky_refresh_interval`.
         match self {
             QualityPreset::Low => 32,
-            // Regenerating the sky on the CPU is costlier on phones; the
-            // smaller faces are already smooth at phone resolutions and
-            // roughly halve the rebuild hitch on the default preset.
-            QualityPreset::Medium if cfg!(target_os = "android") => 48,
             QualityPreset::Medium => 64,
-            QualityPreset::High if cfg!(target_os = "android") => 64,
             QualityPreset::High => 96,
         }
     }
@@ -268,21 +272,22 @@ impl QualityPreset {
     /// Whether volumetric fog light shafts run at this preset.
     ///
     /// The pass is a full-screen raymarch that samples the sun's shadow maps
-    /// for every fogged pixel. On Android it is reserved for High quality;
-    /// Low and Medium skip it entirely so the GPU never runs the pass.
+    /// for every fogged pixel. On Android it runs from Medium up (Low skips
+    /// it entirely so the GPU never records the pass).
     pub fn volumetric_enabled(self) -> bool {
         self.volumetric_steps() > 0
     }
 
     /// Raymarching steps for volumetric fog (0 disables the pass).
     ///
-    /// The pass is full-screen and mobile GLES is bandwidth-bound, so Android
-    /// only enables it on High and with a tighter step budget than desktop.
+    /// The pass is full-screen and mobile GLES is bandwidth-bound, so
+    /// Android uses a tighter step budget than desktop, but enough steps
+    /// that shafts stay coherent instead of dissolving into noise.
     pub fn volumetric_steps(self) -> u32 {
         match self {
             QualityPreset::Low if cfg!(target_os = "android") => 0,
-            QualityPreset::Medium if cfg!(target_os = "android") => 0,
-            QualityPreset::High if cfg!(target_os = "android") => 6,
+            QualityPreset::Medium if cfg!(target_os = "android") => 6,
+            QualityPreset::High if cfg!(target_os = "android") => 12,
             QualityPreset::Low => 8,
             QualityPreset::Medium => 16,
             QualityPreset::High => 28,
@@ -297,7 +302,7 @@ impl QualityPreset {
     pub fn sky_refresh_interval(self) -> f32 {
         match self {
             QualityPreset::Low if cfg!(target_os = "android") => 1.5,
-            QualityPreset::Medium if cfg!(target_os = "android") => 1.0,
+            QualityPreset::Medium if cfg!(target_os = "android") => 1.2,
             QualityPreset::High if cfg!(target_os = "android") => 0.8,
             QualityPreset::Low => 0.5,
             QualityPreset::Medium => 0.3,
@@ -387,7 +392,9 @@ impl Default for Lighting {
             fog: 0.25,
             bloom: 0.15,
             tone_mapping: ToneMappingPreset::Aces,
-            exposure: 0.0,
+            // +0.45 stops: the v31 sun/ambient rebalance fixed the ratio
+            // but left the whole image too dark on device.
+            exposure: 0.45,
             vignette: 0.35,
             day_cycle_hours_per_second: DEFAULT_DAY_CYCLE_SPEED,
             quality: QualityPreset::Medium,
@@ -1231,6 +1238,7 @@ type LightingCameraQuery<'w, 's> = Query<
         Option<&'static mut Fxaa>,
         Option<&'static mut ScreenSpaceAmbientOcclusion>,
         Option<&'static mut VolumetricFog>,
+        Option<&'static ShadowFilteringMethod>,
     ),
     (With<MainCamera>, Without<Sun>, Without<Moon>),
 >;
@@ -1389,6 +1397,7 @@ fn apply_lighting(
         fxaa,
         ssao,
         volumetric_fog,
+        shadow_filter,
     )) = camera_query.single_mut()
     {
         if skybox.image.as_ref() != Some(&sky_image.handle) {
@@ -1449,7 +1458,7 @@ fn apply_lighting(
         // Volumetric fog / light shafts: no environment map, so ambient
         // contribution is zero; steps follow the quality preset. The camera
         // and sun components are removed whenever the pass is disabled
-        // (Android Low/Medium, night, zero brightness) so no full-screen
+        // (Android Low, night, zero brightness) so no full-screen
         // raymarch is recorded.
         match volumetric_fog {
             Some(mut active) => {
@@ -1461,6 +1470,9 @@ fn apply_lighting(
                     if active.ambient_intensity != 0.0 {
                         active.ambient_intensity = 0.0;
                     }
+                    if active.jitter != FOG_VOLUME_JITTER {
+                        active.jitter = FOG_VOLUME_JITTER;
+                    }
                 } else {
                     commands.entity(entity).remove::<VolumetricFog>();
                 }
@@ -1469,7 +1481,7 @@ fn apply_lighting(
                 if volumetric_wanted {
                     commands.entity(entity).insert(VolumetricFog {
                         ambient_intensity: 0.0,
-                        jitter: 0.5,
+                        jitter: FOG_VOLUME_JITTER,
                         step_count: quality.volumetric_steps(),
                         ..default()
                     });
@@ -1569,6 +1581,29 @@ fn apply_lighting(
                     commands
                         .entity(entity)
                         .insert(ScreenSpaceAmbientOcclusion::default());
+                }
+            }
+        }
+
+        // Shadow edge filtering follows the preset on Android: the cheap
+        // single-tap hardware PCF on Low/Medium, the smoother 9-tap
+        // Gaussian on High (the preset users pick when shadow quality
+        // matters). Desktop always uses the engine default (Gaussian).
+        // Toggling the component re-specializes the mesh pipelines once
+        // per quality change, which is acceptable for a rare settings flip.
+        let hardware_shadow_filter =
+            cfg!(target_os = "android") && !matches!(quality, QualityPreset::High);
+        match shadow_filter {
+            Some(_) => {
+                if !hardware_shadow_filter {
+                    commands.entity(entity).remove::<ShadowFilteringMethod>();
+                }
+            }
+            None => {
+                if hardware_shadow_filter {
+                    commands
+                        .entity(entity)
+                        .insert(ShadowFilteringMethod::Hardware2x2);
                 }
             }
         }
@@ -1990,7 +2025,10 @@ mod tests {
         #[cfg(target_os = "android")]
         {
             assert!(!QualityPreset::Low.volumetric_enabled());
-            assert!(!QualityPreset::Medium.volumetric_enabled());
+            assert!(QualityPreset::Medium.volumetric_enabled());
+            assert!(
+                QualityPreset::Medium.volumetric_steps() < QualityPreset::High.volumetric_steps()
+            );
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -2022,12 +2060,12 @@ mod tests {
 
         // Noon extinction stays light: even a ray crossing the whole High
         // fog cube, or starting at the maximum camera orbit offset, keeps
-        // over 90% of the background light, while scattering (with the light
-        // gain) still produces shafts.
+        // over 85% of the background light, while scattering (with the light
+        // gain) still produces clearly readable shafts.
         let high_side = fog_volume_half_extent(QualityPreset::High) * 2.0;
         let transmittance = fog_volume_transmittance(high_side, noon.day);
         assert!(
-            transmittance > 0.9,
+            transmittance > 0.85,
             "volumetric fog darkens too much: transmittance {transmittance}"
         );
         assert!(transmittance < 1.0);
@@ -2035,7 +2073,7 @@ mod tests {
             + crate::constants::studs(crate::camera::MAX_DISTANCE_STUDS);
         let worst_transmittance = fog_volume_transmittance(worst_ray, noon.day);
         assert!(
-            worst_transmittance > 0.9,
+            worst_transmittance > 0.85,
             "worst-case volumetric fog ray (> {worst_ray} m) darkens too much: \
              transmittance {worst_transmittance}"
         );
@@ -2048,7 +2086,7 @@ mod tests {
         let in_scatter_per_meter =
             FOG_VOLUME_DENSITY * FOG_VOLUME_SCATTERING * FOG_VOLUME_LIGHT_INTENSITY;
         assert!(
-            (0.005..0.006).contains(&in_scatter_per_meter),
+            (0.014..0.016).contains(&in_scatter_per_meter),
             "in-scattering coefficient drifted: {in_scatter_per_meter}"
         );
 
@@ -2079,8 +2117,10 @@ mod tests {
         {
             lighting.quality = QualityPreset::Low;
             assert!(!volumetric_wanted(&lighting, &noon));
+            // Medium also raymarches on Android (fewer steps), so shafts
+            // are visible without forcing the High preset.
             lighting.quality = QualityPreset::Medium;
-            assert!(!volumetric_wanted(&lighting, &noon));
+            assert!(volumetric_wanted(&lighting, &noon));
         }
     }
 
@@ -2126,14 +2166,14 @@ mod tests {
         #[cfg(target_os = "android")]
         {
             assert_eq!(low.sky_refresh_interval(), 1.5);
-            assert_eq!(medium.sky_refresh_interval(), 1.0);
+            assert_eq!(medium.sky_refresh_interval(), 1.2);
             assert_eq!(high.sky_refresh_interval(), 0.8);
             assert_eq!(low.sky_face_size(), 32);
-            assert_eq!(medium.sky_face_size(), 48);
-            assert_eq!(high.sky_face_size(), 64);
+            assert_eq!(medium.sky_face_size(), 64);
+            assert_eq!(high.sky_face_size(), 96);
             assert_eq!(low.volumetric_steps(), 0);
-            assert_eq!(medium.volumetric_steps(), 0);
-            assert_eq!(high.volumetric_steps(), 6);
+            assert_eq!(medium.volumetric_steps(), 6);
+            assert_eq!(high.volumetric_steps(), 12);
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -2213,7 +2253,7 @@ mod tests {
 
         let lighting = Lighting::default();
         assert_eq!(lighting.tone_mapping, ToneMappingPreset::Aces);
-        assert_eq!(lighting.exposure, 0.0);
+        assert_eq!(lighting.exposure, 0.45);
         assert!((0.0..=1.0).contains(&lighting.vignette));
     }
 
