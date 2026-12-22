@@ -1,4 +1,4 @@
-//! GPU profiling benchmark mode (P0).
+//! Frame-time benchmark mode (P0).
 //!
 //! A one-shot, cold-launch benchmark on the Baseplate world. It keeps the
 //! player, physics, camera and animation systems running, locks player input
@@ -12,15 +12,27 @@
 //! 5. `sky_static` — procedural cubemap forced with regeneration frozen;
 //! 6. `sky_refresh` — procedural cubemap forced with normal timed
 //!    regeneration (the pair isolates procedural sky update cost);
-//! 7. `all_off` — UI, shadows and day/night all disabled together.
+//! 7. `all_off` — UI, shadows and day/night all disabled together;
+//! 8. `baseline_recheck` — same as `baseline` at the end of the run, used to
+//!    detect thermal drift across the session.
 //!
-//! Every scenario resets the clock, player, camera and quality preset to
-//! default, warms up for [`WARMUP_SECS`], then samples real frame times for
-//! [`MEASURE_SECS`]. Results are written as `BENCH ...` lines to
-//! `rust-crash.log` and `benchmark-results.log` in the app-specific external
-//! files directory on Android (`benchmark-results.log` is reset at start);
-//! desktop builds print them to stdout. The app exits automatically after
-//! the last scenario.
+//! The benchmark reports **end-to-end real frame deltas** (`Time<Real>`,
+//! including CPU, GPU work and presentation), not isolated GPU pass timing.
+//! wgpu's GLES backend used on Android does not expose timestamp queries, so
+//! GPU time is explicitly logged as `gpu_time=not_measured`.
+//!
+//! To limit thermal confounding, every scenario is preceded by a low-load
+//! cooldown (UI, shadows, day/night and sky refresh off) and sysfs thermal
+//! zone/battery temperatures are logged at the start, before/after each
+//! measurement and at the end. The final `baseline_recheck` is compared with
+//! the initial `baseline` and a warning is logged if the drift is at least
+//! [`THERMAL_DRIFT_WARN_PERCENT`]. Each scenario resets the clock, player,
+//! camera and quality preset to default, warms up for [`WARMUP_SECS`], then
+//! samples real frame times for [`MEASURE_SECS`]. Results are written as
+//! `BENCH ...` lines to `rust-crash.log` and `benchmark-results.log` in the
+//! app-specific external files directory on Android
+//! (`benchmark-results.log` is reset at start); desktop builds print them to
+//! stdout. The app exits automatically after the last scenario.
 //!
 //! Triggering:
 //! - Android: start [`LauncherActivity`] with the boolean extra
@@ -34,6 +46,10 @@
 use std::path::PathBuf;
 
 use bevy::{prelude::*, ui::Display};
+use bevy_render::{
+    renderer::{RenderAdapterInfo, RenderDevice},
+    settings::WgpuFeatures,
+};
 
 use crate::{
     AppState, GameSet,
@@ -55,12 +71,18 @@ pub const TRIGGER_FILE: &str = "benchmark.txt";
 pub const RESULTS_FILE: &str = "benchmark-results.log";
 
 /// Seconds to let the world settle after entering `Playing` before the first
-/// scenario starts (asset decode, pipeline warmup, fade-out and landing).
+/// cooldown starts (asset decode, pipeline warmup, fade-out and landing).
 pub const INITIAL_DELAY_SECS: f32 = 3.0;
+/// Low-load cooldown before every scenario to reduce thermal carry-over from
+/// the previous measurement.
+pub const COOLDOWN_SECS: f32 = 10.0;
 /// Seconds of discarded frames at the start of each scenario.
 pub const WARMUP_SECS: f32 = 1.5;
 /// Seconds of sampled real frame times per scenario.
 pub const MEASURE_SECS: f32 = 6.0;
+/// Absolute FPS change between `baseline` and `baseline_recheck` at or above
+/// which the run is flagged as possibly thermally drifted.
+pub const THERMAL_DRIFT_WARN_PERCENT: f64 = 5.0;
 
 /// Runtime switches read by lighting, player shadows, input and UI. All
 /// fields hold their normal-play values in the [`Default`] state; only the
@@ -77,6 +99,19 @@ pub struct BenchmarkControls {
     pub sky_refresh: bool,
     /// Ignore painted skyboxes and render the procedural cubemap instead.
     pub force_procedural_sky: bool,
+}
+
+impl BenchmarkControls {
+    /// Minimal-render switches used during the inter-scenario cooldown.
+    pub const fn thermal_idle() -> Self {
+        Self {
+            ui: false,
+            shadows: false,
+            day_night: false,
+            sky_refresh: false,
+            force_procedural_sky: false,
+        }
+    }
 }
 
 impl Default for BenchmarkControls {
@@ -113,7 +148,8 @@ impl SkyMode {
 }
 
 /// One benchmark configuration. Each scenario differs from `baseline` by a
-/// single lever, except the procedural sky pair and the combined `all_off`.
+/// single lever, except the procedural sky pair, the combined `all_off` and
+/// the final `baseline_recheck` drift check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BenchmarkScenario {
     pub name: &'static str,
@@ -147,7 +183,7 @@ impl BenchmarkScenario {
 }
 
 /// Ordered benchmark scenarios.
-pub const SCENARIOS: [BenchmarkScenario; 7] = [
+pub const SCENARIOS: [BenchmarkScenario; 8] = [
     BenchmarkScenario {
         name: "baseline",
         ui: true,
@@ -195,6 +231,13 @@ pub const SCENARIOS: [BenchmarkScenario; 7] = [
         ui: false,
         shadows: false,
         day_night: false,
+        sky: SkyMode::Painted,
+    },
+    BenchmarkScenario {
+        name: "baseline_recheck",
+        ui: true,
+        shadows: true,
+        day_night: true,
         sky: SkyMode::Painted,
     },
 ];
@@ -278,6 +321,104 @@ pub fn benchmark_requested_from(env_value: Option<&str>, trigger_contents: Optio
         || trigger_contents.is_some_and(parse_benchmark_trigger)
 }
 
+/// Parse a Linux/Android thermal-zone `temp` value (millidegrees Celsius).
+pub fn parse_millidegrees_c(raw: &str) -> Option<f32> {
+    let value = raw.trim().parse::<f32>().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let celsius = value / 1000.0;
+    (-40.0..150.0).contains(&celsius).then_some(celsius)
+}
+
+/// Parse an Android battery `temp` value (tenths of a degree Celsius).
+pub fn parse_tenths_c(raw: &str) -> Option<f32> {
+    let value = raw.trim().parse::<f32>().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let celsius = value / 10.0;
+    (-40.0..150.0).contains(&celsius).then_some(celsius)
+}
+
+/// Best-effort thermal telemetry captured at scenario boundaries.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ThermalReading {
+    /// Hottest readable `/sys/class/thermal/thermal_zone*/temp`.
+    pub max_zone_c: Option<f32>,
+    /// Battery temperature from `/sys/class/power_supply/battery/temp`.
+    pub battery_c: Option<f32>,
+}
+
+fn format_optional_temp(value: Option<f32>) -> String {
+    value.map_or_else(|| "na".to_owned(), |celsius| format!("{celsius:.1}"))
+}
+
+impl ThermalReading {
+    /// Compact `zone_c=... battery_c=...` fields for result logs.
+    pub fn label(&self) -> String {
+        format!(
+            "zone_c={} battery_c={}",
+            format_optional_temp(self.max_zone_c),
+            format_optional_temp(self.battery_c)
+        )
+    }
+}
+
+#[cfg(target_os = "android")]
+fn read_thermal() -> ThermalReading {
+    let mut max_zone_c: Option<f32> = None;
+    if let Ok(entries) = std::fs::read_dir("/sys/class/thermal") {
+        for entry in entries.flatten() {
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("thermal_zone")
+            {
+                continue;
+            }
+            let path = entry.path().join("temp");
+            if let Ok(raw) = std::fs::read_to_string(path)
+                && let Some(celsius) = parse_millidegrees_c(&raw)
+            {
+                max_zone_c = Some(max_zone_c.map_or(celsius, |current| current.max(celsius)));
+            }
+        }
+    }
+    let battery_c = std::fs::read_to_string("/sys/class/power_supply/battery/temp")
+        .ok()
+        .and_then(|raw| parse_tenths_c(&raw));
+    ThermalReading {
+        max_zone_c,
+        battery_c,
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn read_thermal() -> ThermalReading {
+    ThermalReading::default()
+}
+
+fn log_thermal(place: &str, scenario: Option<&str>) {
+    let reading = read_thermal();
+    let scenario_field = match scenario {
+        Some(name) => format!(" scenario={name}"),
+        None => String::new(),
+    };
+    log_benchmark(&format!(
+        "BENCH THERMAL place={place}{scenario_field} {}",
+        reading.label()
+    ));
+}
+
+/// Signed FPS change from `start_fps` to `end_fps` in percent.
+pub fn fps_drift_percent(start_fps: f64, end_fps: f64) -> Option<f64> {
+    if !start_fps.is_finite() || start_fps <= 0.0 || !end_fps.is_finite() || end_fps <= 0.0 {
+        return None;
+    }
+    Some((end_fps - start_fps) / start_fps * 100.0)
+}
+
 #[cfg(target_os = "android")]
 fn app_files_dir() -> Option<PathBuf> {
     let storage = std::env::var("EXTERNAL_STORAGE").ok()?;
@@ -352,6 +493,10 @@ enum Phase {
     Delay {
         elapsed: f32,
     },
+    Cooldown {
+        index: usize,
+        elapsed: f32,
+    },
     Warmup {
         index: usize,
         elapsed: f32,
@@ -367,6 +512,7 @@ enum Phase {
 #[derive(Resource, Debug, Default)]
 pub struct BenchmarkRun {
     phase: Phase,
+    baseline_avg_fps: Option<f64>,
 }
 
 impl BenchmarkRun {
@@ -397,14 +543,17 @@ fn start_benchmark_if_requested(
     mut run: ResMut<BenchmarkRun>,
     mut controls: ResMut<BenchmarkControls>,
     lighting: Res<Lighting>,
+    adapter_info: Option<Res<RenderAdapterInfo>>,
+    render_device: Option<Res<RenderDevice>>,
 ) {
     if run.is_active() || !take_benchmark_request() {
         return;
     }
     *controls = BenchmarkControls::default();
+    run.baseline_avg_fps = None;
     reset_results_file();
     log_benchmark(&format!(
-        "BENCH START platform={} quality={} artist_ui={} scenarios={} warmup_secs={WARMUP_SECS:.1} measure_secs={MEASURE_SECS:.1}",
+        "BENCH START platform={} quality={} artist_ui={} scenarios={} warmup_secs={WARMUP_SECS:.1} measure_secs={MEASURE_SECS:.1} cooldown_secs={COOLDOWN_SECS:.1} metric=frame_delta_e2e gpu_time=not_measured",
         if cfg!(target_os = "android") {
             "android"
         } else {
@@ -418,7 +567,34 @@ fn start_benchmark_if_requested(
         },
         SCENARIOS.len(),
     ));
+    if let Some(info) = adapter_info {
+        log_benchmark(&format!(
+            "BENCH DEVICE adapter={:?} backend={:?} driver={:?} driver_info={:?} gpu_timestamp_query_supported={}",
+            info.name,
+            info.backend,
+            info.driver,
+            info.driver_info,
+            render_device
+                .as_ref()
+                .is_some_and(|device| device.features().contains(WgpuFeatures::TIMESTAMP_QUERY)),
+        ));
+    }
+    log_thermal("start", None);
     run.phase = Phase::Delay { elapsed: 0.0 };
+}
+
+/// Set low-load controls for the cooldown before scenario `index`.
+fn enter_cooldown(
+    index: usize,
+    controls: &mut BenchmarkControls,
+    hud_roots: &mut Query<&mut Node, With<HudRoot>>,
+) {
+    *controls = BenchmarkControls::thermal_idle();
+    sync_hud_visibility(controls, hud_roots);
+    log_benchmark(&format!(
+        "BENCH COOLDOWN next={} seconds={COOLDOWN_SECS:.1}",
+        SCENARIOS[index].name
+    ));
 }
 
 /// Restore defaults and log the start of scenario `index`.
@@ -495,9 +671,21 @@ fn drive_benchmark(
             if elapsed < INITIAL_DELAY_SECS {
                 Phase::Delay { elapsed }
             } else {
-                begin_scenario(0, &mut controls, &mut lighting, &mut respawn, &mut snap);
-                Phase::Warmup {
+                enter_cooldown(0, &mut controls, &mut hud_roots);
+                Phase::Cooldown {
                     index: 0,
+                    elapsed: 0.0,
+                }
+            }
+        }
+        Phase::Cooldown { index, elapsed } => {
+            let elapsed = elapsed + dt;
+            if elapsed < COOLDOWN_SECS {
+                Phase::Cooldown { index, elapsed }
+            } else {
+                begin_scenario(index, &mut controls, &mut lighting, &mut respawn, &mut snap);
+                Phase::Warmup {
+                    index,
                     elapsed: 0.0,
                 }
             }
@@ -507,7 +695,11 @@ fn drive_benchmark(
             if elapsed < WARMUP_SECS {
                 Phase::Warmup { index, elapsed }
             } else {
-                log_benchmark(&format!("BENCH MEASURE scenario={}", SCENARIOS[index].name));
+                log_benchmark(&format!(
+                    "BENCH MEASURE scenario={} {}",
+                    SCENARIOS[index].name,
+                    read_thermal().label()
+                ));
                 Phase::Measure {
                     index,
                     elapsed: 0.0,
@@ -529,31 +721,58 @@ fn drive_benchmark(
                     samples,
                 }
             } else {
+                let scenario = &SCENARIOS[index];
                 match summarize_frame_times(&samples) {
                     Some(summary) => {
-                        log_benchmark(&result_line(SCENARIOS[index].name, &summary));
+                        log_benchmark(&result_line(scenario.name, &summary));
+                        if scenario.name == "baseline" {
+                            run.baseline_avg_fps = Some(summary.avg_fps);
+                        } else if scenario.name == "baseline_recheck" {
+                            match run.baseline_avg_fps.and_then(|start| {
+                                fps_drift_percent(start, summary.avg_fps)
+                                    .map(|delta| (start, delta))
+                            }) {
+                                Some((start, delta)) => {
+                                    let suspect = delta.abs() >= THERMAL_DRIFT_WARN_PERCENT;
+                                    log_benchmark(&format!(
+                                        "BENCH DRIFT start_avg_fps={:.1} recheck_avg_fps={:.1} delta_pct={:+.1} threshold_pct={:.1} suspect={}",
+                                        start,
+                                        summary.avg_fps,
+                                        delta,
+                                        THERMAL_DRIFT_WARN_PERCENT,
+                                        if suspect { "true" } else { "false" }
+                                    ));
+                                    if suspect {
+                                        log_benchmark(
+                                            "BENCH WARN possible thermal drift: baseline_recheck differs from baseline by at least the threshold",
+                                        );
+                                    }
+                                }
+                                None => {
+                                    log_benchmark(
+                                        "BENCH DRIFT unavailable (missing or invalid baseline)",
+                                    );
+                                }
+                            }
+                        }
                     }
                     None => {
                         log_benchmark(&format!(
                             "BENCH RESULT scenario={} frames=0 (no valid frame samples)",
-                            SCENARIOS[index].name
+                            scenario.name
                         ));
                     }
                 }
+                log_thermal("post_measure", Some(scenario.name));
                 let next_index = index + 1;
                 if next_index < SCENARIOS.len() {
-                    begin_scenario(
-                        next_index,
-                        &mut controls,
-                        &mut lighting,
-                        &mut respawn,
-                        &mut snap,
-                    );
-                    Phase::Warmup {
+                    enter_cooldown(next_index, &mut controls, &mut hud_roots);
+                    Phase::Cooldown {
                         index: next_index,
                         elapsed: 0.0,
                     }
                 } else {
+                    log_thermal("end", None);
                     *controls = BenchmarkControls::default();
                     sync_hud_visibility(&controls, &mut hud_roots);
                     log_benchmark("BENCH DONE");
@@ -589,6 +808,16 @@ mod tests {
         let baseline = SCENARIOS[0];
         assert_eq!(baseline.name, "baseline");
         assert_eq!(baseline.controls(), BenchmarkControls::default());
+        assert_eq!(
+            BenchmarkControls::thermal_idle(),
+            BenchmarkControls {
+                ui: false,
+                shadows: false,
+                day_night: false,
+                sky_refresh: false,
+                force_procedural_sky: false,
+            }
+        );
     }
 
     #[test]
@@ -645,6 +874,11 @@ mod tests {
 
         assert_eq!(SCENARIOS[4].sky.label(), "procedural-frozen");
         assert_eq!(SCENARIOS[5].sky.label(), "procedural-refresh");
+
+        assert_eq!(SCENARIOS.len(), 8);
+        let recheck = SCENARIOS[7];
+        assert_eq!(recheck.name, "baseline_recheck");
+        assert_eq!(recheck.controls(), baseline);
     }
 
     #[test]
@@ -685,5 +919,33 @@ mod tests {
         assert!(line.contains("low1_fps=50.0 "));
         assert!(line.contains("p99_ms=20.00 "));
         assert!(line.contains("max_ms=20.00"));
+    }
+
+    #[test]
+    fn thermal_parsing_and_drift_helpers() {
+        assert_eq!(parse_millidegrees_c("42500\n"), Some(42.5));
+        assert_eq!(parse_millidegrees_c("0"), Some(0.0));
+        assert_eq!(parse_millidegrees_c("not-a-number"), None);
+        assert_eq!(parse_millidegrees_c("999999"), None);
+        assert_eq!(parse_millidegrees_c("NaN"), None);
+
+        assert_eq!(parse_tenths_c("335\n"), Some(33.5));
+        assert_eq!(parse_tenths_c("-50"), Some(-5.0));
+        assert_eq!(parse_tenths_c("1500"), None);
+        assert_eq!(parse_tenths_c(""), None);
+
+        let reading = ThermalReading {
+            max_zone_c: Some(42.34),
+            battery_c: None,
+        };
+        assert_eq!(reading.label(), "zone_c=42.3 battery_c=na");
+        assert_eq!(ThermalReading::default().label(), "zone_c=na battery_c=na");
+
+        let delta = fps_drift_percent(50.0, 45.0).expect("valid drift");
+        assert!((delta - -10.0).abs() < 1e-9);
+        let delta = fps_drift_percent(50.0, 55.0).expect("valid drift");
+        assert!((delta - 10.0).abs() < 1e-9);
+        assert_eq!(fps_drift_percent(0.0, 30.0), None);
+        assert_eq!(fps_drift_percent(30.0, f64::NAN), None);
     }
 }

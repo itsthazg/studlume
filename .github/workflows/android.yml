@@ -13,6 +13,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   NDK_VERSION: 27.2.12479018
+  # Distinctive StudLume release signing certificate (public fingerprint).
+  # Release artifacts must be signed by this certificate; a debug-signed
+  # development artifact is never published.
+  RELEASE_CERT_SHA256: BF:B9:32:B4:32:AC:CE:FD:E6:7D:42:0A:04:54:72:95:78:B7:76:57:E1:9E:39:8D:BC:69:5E:AA:17:D8:81:B1
 
 jobs:
   check:
@@ -51,6 +55,9 @@ jobs:
   apk:
     name: Build Android APK
     runs-on: ubuntu-latest
+    outputs:
+      release_signed: ${{ steps.signing.outputs.release_signed }}
+      apk_name: ${{ steps.collect.outputs.apk_name }}
     steps:
       - uses: actions/checkout@v7
 
@@ -93,25 +100,63 @@ jobs:
           cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs build --release --lib
           ls -la android/app/src/main/jniLibs/arm64-v8a
 
-      - name: Decode release keystore (optional)
+      - name: Validate release keystore
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          set -euo pipefail
+          missing=()
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "release_signed=false" >> "$GITHUB_OUTPUT"
+            missing_list=$(IFS=', '; echo "${missing[*]}")
+            echo "::warning title=Release signing unavailable::Missing secrets (${missing_list}); building a debug-signed development artifact only. No GitHub Release will be published."
             {
-              echo "STUDLUME_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
-              echo "STUDLUME_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
-              echo "STUDLUME_KEY_ALIAS=$ANDROID_KEY_ALIAS"
-              echo "STUDLUME_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
-            } >> "$GITHUB_ENV"
-            echo "Signing with the configured release keystore."
-          else
-            echo "No release keystore secret configured; using the debug signing key."
+              echo "### Release signing unavailable"
+              echo
+              echo "Missing repository secrets: \`${missing_list}\`."
+              echo
+              echo "CI built a **debug-signed development artifact only** (\`*-development.apk\`). It is not a release build and will not be published to GitHub Releases."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+
+          keystore="$RUNNER_TEMP/release.keystore"
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore"; then
+            echo "::error title=Invalid release keystore::ANDROID_KEYSTORE_BASE64 could not be decoded"
+            exit 1
+          fi
+          chmod 600 "$keystore"
+          if ! cert_listing=$(LC_ALL=C keytool -list -v -keystore "$keystore" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" 2>&1); then
+            echo "::error title=Invalid release keystore::Unable to open the configured release keystore with the given alias and store password"
+            exit 1
+          fi
+          actual_sha256=$(printf '%s\n' "$cert_listing" | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n1 | tr -d '\r ')
+          expected_sha256=$(printf '%s' "$RELEASE_CERT_SHA256" | tr -d ' \r')
+          if [ -z "$actual_sha256" ] || [ "$actual_sha256" != "$expected_sha256" ]; then
+            echo "::error title=Unexpected release keystore::The configured keystore does not match the StudLume release certificate fingerprint"
+            exit 1
+          fi
+          if ! LC_ALL=C keytool -certreq -alias "$ANDROID_KEY_ALIAS" -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" >/dev/null 2>&1; then
+            echo "::error title=Invalid release key password::The release key password does not unlock the signing key"
+            exit 1
+          fi
+          {
+            echo "STUDLUME_KEYSTORE_FILE=$keystore"
+            echo "STUDLUME_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "STUDLUME_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "STUDLUME_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "release_signed=true" >> "$GITHUB_OUTPUT"
+          echo "Validated release keystore certificate SHA-256: $actual_sha256"
 
       - name: Cache Gradle
         uses: actions/cache@v6
@@ -125,10 +170,19 @@ jobs:
 
       - name: Build APK with Gradle
         working-directory: android
+        env:
+          RELEASE_SIGNED: ${{ steps.signing.outputs.release_signed }}
         run: |
+          set -euo pipefail
           chmod +x ./gradlew
+          if [ "$RELEASE_SIGNED" = "true" ]; then
+            task=assembleRelease
+          else
+            task=assembleDebug
+            echo "::warning title=Development build only::Running assembleDebug because release signing is unavailable; debug-signed output is not publishable."
+          fi
           attempt=1
-          until ./gradlew assembleRelease --no-daemon --stacktrace; do
+          until ./gradlew "$task" --no-daemon --stacktrace; do
             attempt=$((attempt + 1))
             if [ "$attempt" -gt 3 ]; then
               exit 1
@@ -137,29 +191,63 @@ jobs:
             sleep 30
           done
 
-      - name: Collect APK
+      - name: Collect and verify APK
+        id: collect
+        env:
+          RELEASE_SIGNED: ${{ steps.signing.outputs.release_signed }}
         run: |
+          set -euo pipefail
           VERSION_NAME=$(sed -n 's/.*versionName "\([^"]*\)".*/\1/p' android/app/build.gradle | head -1)
           test -n "$VERSION_NAME"
-          APK_NAME="StudLume-${VERSION_NAME}-arm64-v8a.apk"
+          if [ "$RELEASE_SIGNED" = "true" ]; then
+            APK_SRC=android/app/build/outputs/apk/release/app-release.apk
+            APK_NAME="StudLume-${VERSION_NAME}-arm64-v8a.apk"
+            VARIANT=release
+            APKSIGNER=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner -type f | sort | tail -n1)
+            test -n "$APKSIGNER"
+            CERT_OUTPUT=$("$APKSIGNER" verify --print-certs "$APK_SRC")
+            ACTUAL_SHA256=$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n1 | tr -d '\r' | tr '[:lower:]' '[:upper:]')
+            EXPECTED_SHA256=$(printf '%s' "$RELEASE_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')
+            if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+              echo "::error title=Release signature mismatch::The built APK certificate SHA-256 (${ACTUAL_SHA256}) does not match the StudLume release certificate"
+              exit 1
+            fi
+            echo "Verified release signer certificate SHA-256: $ACTUAL_SHA256"
+          else
+            APK_SRC=android/app/build/outputs/apk/debug/app-debug.apk
+            APK_NAME="StudLume-${VERSION_NAME}-arm64-v8a-development.apk"
+            VARIANT=development
+            echo "::warning title=Development artifact only::Uploading debug-signed ${APK_NAME}; this artifact is not publishable."
+            {
+              echo "### Development artifact only"
+              echo
+              echo "Uploaded \`${APK_NAME}\`, signed with the Android debug key. This is **not** a release build and will not be published."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          test -f "$APK_SRC"
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
-          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+          cp "$APK_SRC" "dist/${APK_NAME}"
+          {
+            echo "apk_name=${APK_NAME}"
+            echo "variant=${VARIANT}"
+          } >> "$GITHUB_OUTPUT"
           ls -lh "dist/${APK_NAME}"
           sha256sum "dist/${APK_NAME}"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: studlume-apk
+          name: studlume-apk-${{ steps.collect.outputs.variant }}
           path: dist/*.apk
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
     # Tag pushes publish that tag; pushes to main publish v<versionName> from
-    # android/app/build.gradle unless that release already exists.
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    # android/app/build.gradle unless that release already exists. Only a
+    # verified release-signed APK may be published; a development artifact is
+    # never uploaded to a GitHub Release.
+    if: needs.apk.outputs.release_signed == 'true' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     needs: [check, apk]
     runs-on: ubuntu-latest
     permissions:
@@ -169,12 +257,13 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: studlume-apk
+          name: studlume-apk-release
           path: dist
 
-      - name: Determine release tag
+      - name: Determine release tag and check artifact
         id: meta
         run: |
+          set -euo pipefail
           VERSION_NAME=$(sed -n 's/.*versionName "\([^"]*\)".*/\1/p' android/app/build.gradle | head -1)
           test -n "$VERSION_NAME"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -182,8 +271,24 @@ jobs:
           else
             TAG="v${VERSION_NAME}"
           fi
-          ls -lh dist/*.apk
+          APK=$(find dist -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          APK_NAME=$(basename "$APK")
+          case "$APK_NAME" in
+            *-development.apk)
+              echo "::error title=Development artifact refused::Refusing to publish debug-signed ${APK_NAME}"
+              exit 1
+              ;;
+            *-arm64-v8a.apk)
+              ;;
+            *)
+              echo "::error title=Unexpected artifact::Refusing to publish unexpected artifact name ${APK_NAME}"
+              exit 1
+              ;;
+          esac
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          ls -lh dist/*.apk
+          sha256sum dist/*.apk
 
       - name: Publish release with APK asset
         env:

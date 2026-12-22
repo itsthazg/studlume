@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Process;
 import android.view.View;
+import android.view.WindowManager;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -68,6 +69,9 @@ public class MainActivity extends GameActivity {
             }
             return;
         }
+        // The full run includes thermal cooldowns and takes over two minutes;
+        // keep the screen awake so display sleep cannot pause the benchmark.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try (FileWriter out = new FileWriter(trigger, false)) {
             out.write("1\n");
             log("JAVA benchmark requested");

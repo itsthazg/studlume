@@ -10,12 +10,19 @@ time, run the benchmark on the target device, record the result here, then
 start the next phase.** The working estimate is that P0 supplies the baseline
 data that P1–P4 are judged against.
 
-## P0 — GPU profiling benchmark mode (implemented in v45)
+## P0 — Frame-time benchmark mode (implemented in v45; hardened in v47)
 
 One-shot automated benchmark on the Baseplate world. Camera, player, physics,
 animation and lighting systems keep running; player input is locked so every
-scenario is deterministic. Each scenario resets default quality (Medium),
-clock (14:00), default day-cycle speed, player spawn and camera snap.
+scenario is deterministic.
+
+**Metric:** this is a frame-time benchmark, not isolated GPU profiling. It
+records end-to-end `Time<Real>` frame deltas (CPU systems + GPU submission +
+presentation/vsync) and reports frames, seconds, average FPS, 1% low FPS, p99
+frame time and max frame time. wgpu's GLES backend on Android does not expose
+timestamp queries, so GPU pass time is not measured; logs explicitly record
+`metric=frame_delta_e2e gpu_time=not_measured` and
+`gpu_timestamp_query_supported=<true|false>` on the device line.
 
 | Scenario | UI | Sun shadows | Sky path | Day/night |
 | --- | --- | --- | --- | --- |
@@ -26,16 +33,27 @@ clock (14:00), default day-cycle speed, player spawn and camera snap.
 | `sky_static` | on | on | procedural forced, refresh frozen | on |
 | `sky_refresh` | on | on | procedural forced, normal refresh | on |
 | `all_off` | off | off | painted/normal | off |
+| `baseline_recheck` | on | on | painted/normal | on |
 
 The `sky_static` vs `sky_refresh` pair isolates procedural cubemap
 regeneration cost. UI off hides the HUD root with `Display::None` (layout and
 render extraction skip it) and hides the touch overlay. Shadows off sets
 `DirectionalLight.shadow_maps_enabled = false` and keeps the blob-shadow
 fallback hidden too. Day/night off freezes the clock. Input is ignored and the
-pause menu cannot open while the benchmark runs. Each scenario discards
-1.5 s of warmup, then samples 6.0 s of real frame deltas; results report frames,
-seconds, average FPS, 1% low FPS, p99 frame time and max frame time. The app
-exits automatically after the final scenario.
+pause menu cannot open while the benchmark runs.
+
+**Thermal safeguards (v47):** after the 3.0 s initial settle, every scenario is
+preceded by a 10.0 s low-load cooldown (UI, shadows, day/night and sky refresh
+disabled). Each scenario then resets default quality (Medium), clock (14:00),
+default day-cycle speed, player spawn and camera snap, discards 1.5 s of
+warmup, and samples 6.0 s of real frame deltas. Best-effort sysfs thermal-zone
+and battery temperatures are logged at the start, before and after every
+measurement, and at the end. `baseline_recheck` repeats `baseline` at the end;
+`BENCH DRIFT` reports the FPS delta and logs `suspect=true` (plus a warning) if
+it is at least 5%. A full run takes about 2 min 23 s
+(3 s + 8 × (10 s cooldown + 1.5 s warmup + 6 s measure)); Android keeps the
+screen awake during the run. If `suspect=true` appears, let the phone cool
+(and avoid charging while benchmarking) and rerun before using the numbers.
 
 ### Triggering on Android (Termux, no adb needed)
 
@@ -48,12 +66,11 @@ am start -n dev.itsthazg.studlume/.LauncherActivity --ez studlume_benchmark true
 
 `LauncherActivity` forwards extras to `MainActivity`; `MainActivity` writes
 `benchmark.txt` into the app-specific external files dir before the native
-entry starts, and the Rust benchmark module deletes it once gameplay begins.
+entry starts and the Rust benchmark module deletes it once gameplay begins.
 **Always force-stop first**: a hot `onNewIntent` relaunch cannot restart the
 native loop and logs that the request was ignored. Normal launches clear any
 stale trigger file.
 
-The benchmark takes about 56 seconds total (3 s settle + 7 scenarios × 7.5 s).
 Results are written as `BENCH ...` lines to both:
 
 - `/storage/emulated/0/Android/data/dev.itsthazg.studlume/files/benchmark-results.log`
@@ -75,17 +92,44 @@ Result lines are printed to stdout (the crash log is Android-only).
 ### Result format
 
 ```
-BENCH START platform=android quality=Medium artist_ui=on scenarios=7 warmup_secs=1.5 measure_secs=6.0
+BENCH START platform=android quality=Medium artist_ui=on scenarios=8 warmup_secs=1.5 measure_secs=6.0 cooldown_secs=10.0 metric=frame_delta_e2e gpu_time=not_measured
+BENCH DEVICE adapter="..." backend=Gl driver="..." driver_info="..." gpu_timestamp_query_supported=false
+BENCH THERMAL place=start zone_c=... battery_c=...
+BENCH COOLDOWN next=baseline seconds=10.0
 BENCH SCENARIO baseline ui=on shadows=on sky=painted day_night=on
-BENCH MEASURE scenario=baseline
+BENCH MEASURE scenario=baseline zone_c=... battery_c=...
 BENCH RESULT scenario=baseline frames=... seconds=... avg_fps=... low1_fps=... p99_ms=... max_ms=...
+BENCH THERMAL place=post_measure scenario=baseline zone_c=... battery_c=...
 ...
+BENCH RESULT scenario=baseline_recheck ...
+BENCH DRIFT start_avg_fps=... recheck_avg_fps=... delta_pct=... threshold_pct=5.0 suspect=false
+BENCH THERMAL place=end zone_c=... battery_c=...
 BENCH DONE
 ```
 
+### Target-GPU GLES shader patch validation (pending)
+
+`src/android_gles.rs` rewrites Bevy's embedded shadow-sampling and volumetric
+fog shaders for Android GLES. The patch functions have CI unit tests, but the
+target-device compile check has not been performed from the development
+environment (no adb and no Redmi Note 12S attached). On the target Redmi Note
+12S (Mali-G57 MC2), validate with a normal cold launch and copy
+`rust-crash.log`:
+
+- `RENDER adapter name="Mali-G57 ..." ... backend=Gl` confirms the target GPU
+  and GLES backend;
+- `RENDER shadow_sampling patched for GLES` and
+  `RENDER volumetric_fog patched for GLES` confirm both patches applied
+  before pipeline compilation;
+- startup `FRAME` progress and no `LOG ERROR` shader/pipeline messages confirm
+  the patched shaders compiled and rendered on the target GPU.
+
+This check must be signed off from target-device logs before UI/visual tuning
+is considered validated; v47 remains pending that run.
+
 ### Target-device results
 
-_Pending: install the v45 APK, run the trigger command above, and copy
+_Pending: install the v47 release APK, run the trigger command above, and copy
 `benchmark-results.log` back to `/sdcard/project/`._
 
 | Scenario | Avg FPS | 1% low FPS | p99 ms | Max ms | Δ avg vs baseline |
@@ -97,12 +141,19 @@ _Pending: install the v45 APK, run the trigger command above, and copy
 | `sky_static` | — | — | — | — | — |
 | `sky_refresh` | — | — | — | — | — |
 | `all_off` | — | — | — | — | — |
+| `baseline_recheck` | — | — | — | — | — |
+
+Also record `BENCH DEVICE`, `BENCH THERMAL` values and the `BENCH DRIFT`
+verdict with the results.
 
 ### Files changed for P0
 
-- `src/benchmark.rs` (new): trigger detection/consumption, scenario table,
-  `BenchmarkControls`, frame-time summary math, logging, benchmark plugin.
-- `src/lib.rs`: register `benchmark` module and plugin.
+- `src/benchmark.rs` (new in v45; hardened in v47): trigger
+  detection/consumption, scenario table (including `baseline_recheck`),
+  `BenchmarkControls`, frame-time summary math, thermal telemetry and drift
+  check, cooldown/measurement state machine, logging and benchmark plugin.
+- `src/lib.rs`: register `benchmark` module and plugin; renderer diagnostics
+  log adapter/driver/timestamp-query feature details.
 - `src/lighting/mod.rs`: `apply_lighting` honors benchmark controls for
   shadows, day/night, procedural sky path and refresh.
 - `src/player/mod.rs`: blob shadow stays hidden when shadows are disabled.
@@ -112,8 +163,13 @@ _Pending: install the v45 APK, run the trigger command above, and copy
 - `android/app/src/main/java/dev/itsthazg/studlume/LauncherActivity.java`:
   forward launch extras to `MainActivity`.
 - `android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`: read
-  the benchmark extra before `super.onCreate`, write/clear `benchmark.txt`.
-- `android/app/build.gradle`: bump `versionCode` to 45.
+  the benchmark extra before `super.onCreate`, write/clear `benchmark.txt`
+  and keep the screen awake for the benchmark.
+- `android/app/build.gradle`: bump `versionCode` to 47 (`versionName` stays
+  `0.1.0`); release signing hardened (v47).
+- `.github/workflows/android.yml`, `SECURITY.md`, icon resources and docs:
+  v47 review fixes bundled in the same release build (see
+  [`docs/DECISIONS.md`](DECISIONS.md)).
 - `docs/GRAPHICS_OPTIMIZATION.md`, `docs/DECISIONS.md`, `README.md`: plan and
   usage docs.
 
@@ -153,7 +209,7 @@ Planned files:
 - `docs/DECISIONS.md`, `docs/GRAPHICS_OPTIMIZATION.md`.
 
 Gate: re-run P0 benchmark on device, compare `baseline`, `no_day_night`,
-`sky_static` and `sky_refresh` to v45.
+`sky_static` and `sky_refresh` to v47.
 
 ## P3 — Geometry optimization (planned)
 
@@ -207,4 +263,4 @@ Planned files:
   validate gains.
 - `docs/DECISIONS.md`, `docs/GRAPHICS_OPTIMIZATION.md`.
 
-Gate: re-run P0 benchmark on device and compare all scenarios to v45.
+Gate: re-run P0 benchmark on device and compare all scenarios to v47.

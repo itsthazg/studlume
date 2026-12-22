@@ -6,7 +6,7 @@
 //! - [`player`]: R6 avatar, physics body and movement
 //! - [`camera`]: third-person orbit camera
 //! - [`input`]: touch and keyboard/mouse input
-//! - [`benchmark`]: one-shot GPU profiling benchmark mode
+//! - [`benchmark`]: one-shot frame-time benchmark mode (P0)
 //! - [`lighting`]: sun, sky, fog, bloom and day/night cycle
 //! - [`ui`]: Game HUD, pause menu and touch overlay
 //! - [`templates`]: template registry and world builders
@@ -31,7 +31,7 @@ use bevy::{log::LogPlugin, prelude::*, window::WindowResolution, winit::WinitSet
 use bevy_render::{
     RenderPlugin,
     renderer::{RenderAdapterInfo, RenderDevice},
-    settings::{Backends, Gles3MinorVersion, WgpuLimits, WgpuSettings},
+    settings::{Backends, Gles3MinorVersion, WgpuFeatures, WgpuLimits, WgpuSettings},
 };
 
 use crate::constants::GRAVITY;
@@ -394,17 +394,21 @@ fn log_render_diagnostics(
 ) {
     if let Some(device) = device {
         let limits = device.limits();
+        let features = device.features();
         log_milestone(&format!(
-            "RENDER limits storage_buffers_per_stage={} uniform_buffers_per_stage={} uniform_binding_size={}",
+            "RENDER limits storage_buffers_per_stage={} uniform_buffers_per_stage={} uniform_binding_size={} timestamp_query={} timestamp_query_inside_encoders={} timestamp_query_inside_passes={}",
             limits.max_storage_buffers_per_shader_stage,
             limits.max_uniform_buffers_per_shader_stage,
             limits.max_uniform_buffer_binding_size,
+            features.contains(WgpuFeatures::TIMESTAMP_QUERY),
+            features.contains(WgpuFeatures::TIMESTAMP_QUERY_INSIDE_ENCODERS),
+            features.contains(WgpuFeatures::TIMESTAMP_QUERY_INSIDE_PASSES),
         ));
     }
     if let Some(info) = adapter_info {
         log_milestone(&format!(
-            "RENDER adapter {} backend={:?}",
-            info.name, info.backend
+            "RENDER adapter name={:?} vendor=0x{:04x} device=0x{:04x} backend={:?} driver={:?} driver_info={:?}",
+            info.name, info.vendor, info.device, info.backend, info.driver, info.driver_info,
         ));
     }
 }

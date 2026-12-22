@@ -19,7 +19,7 @@ are bundled, and no assets are downloaded at runtime.
 | `assets/models/nature/BirchTree_1.gltf`/`.bin`, `BirchTree_2.gltf`/`.bin`, `PineTree_1.gltf`/`.bin`, `Rock_1.gltf`/`.bin`, `Rock_2.gltf`/`.bin` | Stylized trees and rocks for Forest | Quaternius Ultimate Nature Pack (opengameart.org mirror) | CC0 1.0 / public domain (no attribution required) | Z-up FBX sources converted to glTF with a -90° X rotation on the root node; bundled as glTF + bin |
 | `assets/models/character/rogue.glb` | Animated hooded rogue character (`Idle`, `Walking_A`, `Running_A`, `Jump_Idle`) | KayKit Adventurers `Rogue_Hooded.glb` by Kay Lousberg (GitHub mirror of the free pack) | CC0 1.0 / public domain (no attribution required) | Bundled as the original GLB |
 | `assets/studlume/boot_logo.png`, `assets/studlume/boot_logo_small.png` | Boot/loading artwork and launcher logo (1080x2400 and 540x1200) | Original StudLume artwork | Project asset (MIT OR Apache-2.0) | Created for this project |
-| `android/app/src/main/res/mipmap-*/ic_launcher.png`, `ic_launcher_round.png` | Android launcher icons (mdpi 48, hdpi 72, xhdpi 96, xxhdpi 144, xxxhdpi 192 px) | User-supplied artwork `/sdcard/project/icon.png` (1024x1024) | Project asset (MIT OR Apache-2.0); not third-party | Lanczos-downscaled to each density as RGB PNG; full-bleed artwork, square and round copies identical |
+| `android/app/src/main/res/mipmap-*/ic_launcher.png`, `ic_launcher_round.png` | Android launcher icons (mdpi 48, hdpi 72, xhdpi 96, xxhdpi 144, xxxhdpi 192 px) | User-supplied artwork `/sdcard/project/icon_app.png` (1024x1024) | Project asset (MIT OR Apache-2.0); not third-party | Lanczos-downscaled to each density as RGB PNG; full-bleed artwork, square and round copies identical |
 
 Notes:
 

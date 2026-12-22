@@ -32,6 +32,12 @@
 //! inside the lit fragment shader, so skipping `Hdr` avoids allocating and
 //! blitting a half-float full-resolution target (and the extra full-screen
 //! tonemapping pass) on bandwidth-bound mobile GLES GPUs.
+//!
+//! Validation note: the patch functions have unit tests in CI, but the final
+//! check must run on the target Mali-G57 MC2 GPU. A successful target run's
+//! `rust-crash.log` shows `RENDER adapter name=...`, both
+//! `RENDER ... patched for GLES` lines, startup `FRAME` progress and no
+//! shader compilation errors.
 
 /// Asset path of Bevy's embedded shadow-sampling shader library.
 #[cfg(target_os = "android")]

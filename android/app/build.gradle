@@ -2,6 +2,14 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+def releaseKeystoreFile = System.getenv("STUDLUME_KEYSTORE_FILE")
+def releaseKeystorePassword = System.getenv("STUDLUME_KEYSTORE_PASSWORD")
+def releaseKeyAlias = System.getenv("STUDLUME_KEY_ALIAS")
+def releaseKeyPassword = System.getenv("STUDLUME_KEY_PASSWORD")
+def hasReleaseSigning = [releaseKeystoreFile, releaseKeystorePassword, releaseKeyAlias, releaseKeyPassword].every {
+    it != null && !it.trim().isEmpty()
+}
+
 android {
     namespace 'dev.itsthazg.studlume'
     compileSdk 36
@@ -10,7 +18,7 @@ android {
         applicationId "dev.itsthazg.studlume"
         minSdk 31
         targetSdk 36
-        versionCode 46
+        versionCode 47
         versionName "0.1.0"
         ndk {
             abiFilters 'arm64-v8a'
@@ -19,12 +27,11 @@ android {
 
     signingConfigs {
         release {
-            def keystorePath = System.getenv("STUDLUME_KEYSTORE_FILE")
-            if (keystorePath) {
-                storeFile file(keystorePath)
-                storePassword System.getenv("STUDLUME_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("STUDLUME_KEY_ALIAS")
-                keyPassword System.getenv("STUDLUME_KEY_PASSWORD")
+            if (hasReleaseSigning) {
+                storeFile file(releaseKeystoreFile)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
@@ -33,12 +40,12 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // CI can inject a real release keystore through environment variables.
-            // Without one, fall back to the debug signing key so the APK stays installable.
-            if (System.getenv("STUDLUME_KEYSTORE_FILE")) {
+            // Release builds run only with the dedicated release keystore.
+            // There is deliberately no debug-key fallback: missing signing
+            // configuration fails the build; use assembleDebug for a
+            // development artifact instead.
+            if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
-            } else {
-                signingConfig signingConfigs.debug
             }
         }
     }
@@ -78,3 +85,14 @@ dependencies {
     implementation 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
 }
 
+
+gradle.taskGraph.whenReady { graph ->
+    if (!hasReleaseSigning && graph.allTasks.any { it.name.toLowerCase().contains("release") }) {
+        throw new GradleException(
+            "Release signing is not configured. Set STUDLUME_KEYSTORE_FILE, " +
+            "STUDLUME_KEYSTORE_PASSWORD, STUDLUME_KEY_ALIAS and STUDLUME_KEY_PASSWORD " +
+            "to the dedicated release keystore. Release builds never fall back to the " +
+            "debug key; run ./gradlew assembleDebug for a development artifact."
+        )
+    }
+}

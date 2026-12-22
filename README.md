@@ -74,7 +74,7 @@ src/
   android_gles.rs   Android GLES shader patches, placeholder shadow bindings
   constants.rs      Stud-to-meter conversion and template defaults
   fonts.rs          Baloo 2 font loading and default-font assignment
-  benchmark.rs      One-shot GPU profiling benchmark mode and frame-time stats
+  benchmark.rs      One-shot frame-time benchmark mode (P0), thermal checks and stats
   player/           Avatar/character model, physics body, movement, animation, health, respawn
   camera/           Third-person orbit camera, settings and SnapCamera
   input/            Unified PlayerInput; keyboard/mouse + touch gesture modules
@@ -91,13 +91,18 @@ docs/               DECISIONS.md, ASSETS.md, GRAPHICS_OPTIMIZATION.md, MULTIPLAY
 .github/workflows/  CI checks and the Android APK release build
 ```
 
-## GPU profiling benchmark (P0)
+## Frame-time benchmark (P0)
 
 The graphics optimization campaign is planned phase by phase in
 [`docs/GRAPHICS_OPTIMIZATION.md`](docs/GRAPHICS_OPTIMIZATION.md). The P0
 benchmark runs automatically on the Baseplate world, locks input and measures
+end-to-end real frame time (`Time<Real>`) — not isolated GPU pass time — for
 `baseline`, `no_ui`, `no_shadows`, `no_day_night`, `sky_static`,
-`sky_refresh` and `all_off` (1.5 s warmup + 6 s measurement each), then exits.
+`sky_refresh`, `all_off` and a final `baseline_recheck` thermal-drift check.
+Each scenario gets a 10 s low-load cooldown, 1.5 s warmup and 6 s measurement,
+with thermal-zone/battery temperatures logged at scenario boundaries; logs
+explicitly mark `metric=frame_delta_e2e gpu_time=not_measured` because wgpu's
+Android GLES backend does not expose timestamp queries.
 
 On Android (force-stop first so the run starts cold):
 
@@ -106,7 +111,8 @@ am force-stop dev.itsthazg.studlume
 am start -n dev.itsthazg.studlume/.LauncherActivity --ez studlume_benchmark true
 ```
 
-The run takes about a minute and writes `BENCH ...` result lines to
+The run takes about 2 min 23 s (keeping the screen awake) and writes
+`BENCH ...` result lines to
 `/storage/emulated/0/Android/data/dev.itsthazg.studlume/files/benchmark-results.log`
 (also copied into `rust-crash.log`). On desktop run
 `STUDLUME_BENCHMARK=1 cargo run --release`; result lines print to stdout.
@@ -169,16 +175,23 @@ personal data, and has no accounts, ads, or purchases. See
 Releases are built by GitHub Actions (`.github/workflows/android.yml`), which
 runs format/clippy/tests, builds the release `cdylib` for `arm64-v8a` with
 `cargo-ndk` (`-P 31`), packages it with Gradle 8.13 / AGP 8.13.2, and uploads
-the APK as a workflow artifact. Tag pushes and pushes to `main` publish or
-update the GitHub Release with the APK attached as
-`StudLume-<versionName>-arm64-v8a.apk`. The installed version is shown at the
-top of the entry screen and written to `rust-crash.log` as `LAUNCHER ...` and
+the APK as a workflow artifact. The installed version is shown at the top of
+the entry screen and written to `rust-crash.log` as `LAUNCHER ...` and
 `START ... build=<versionCode>`, so a log can be matched to the exact APK that
-produced it. Release builds are signed with the configured release key when
-the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
-`ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets are present
-(CI materializes the keystore from them); without them, the build falls back
-to the debug key so the APK stays installable.
+produced it.
+
+Release builds require the dedicated release keystore supplied through the
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+and `ANDROID_KEY_PASSWORD` repository secrets. CI validates the keystore
+alias, passwords and certificate SHA-256 fingerprint before building,
+verifies the built APK signer, and only then lets the release job publish or
+update the GitHub Release with `StudLume-<versionName>-arm64-v8a.apk` (tag
+pushes publish that tag; pushes to `main` publish/update `v<versionName>`).
+There is **no debug-key fallback** for release builds: Gradle fails release
+tasks when signing is not configured. If the release secrets are missing, CI
+emits a loud warning and uploads only a clearly named debug-signed development
+artifact, `StudLume-<versionName>-arm64-v8a-development.apk`, which is never
+published to a GitHub Release.
 
 Building locally needs JDK 17, the Android SDK (platform 36, build-tools
 36.0.0) and NDK 27.2.12479018:
@@ -187,8 +200,14 @@ Building locally needs JDK 17, the Android SDK (platform 36, build-tools
 cargo install cargo-ndk
 ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018" \
   cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs build --release --lib
-cd android && ./gradlew assembleRelease
+cd android && ./gradlew assembleDebug   # debug-signed development artifact
 ```
+
+For a release-signed local build, export `STUDLUME_KEYSTORE_FILE`,
+`STUDLUME_KEYSTORE_PASSWORD`, `STUDLUME_KEY_ALIAS` and `STUDLUME_KEY_PASSWORD`
+pointing at the dedicated release keystore, then run
+`./gradlew assembleRelease` (it fails without those variables instead of
+using the debug key).
 
 The APK is arm64-v8a only and requires Android 12 (API 31) or newer.
 

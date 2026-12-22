@@ -6,7 +6,7 @@ Security fixes are applied to the latest published release only.
 
 | Version | Status |
 | --- | --- |
-| `0.1.0` (current `main`, `versionCode 44`, arm64-v8a) | Supported |
+| `0.1.0` (current `main`, `versionCode 47`, arm64-v8a) | Supported |
 | Older builds (lower `versionCode`) | Not supported — update to the latest release |
 
 The installed `versionCode` is logged in `rust-crash.log` (`LAUNCHER`/`START`
@@ -62,9 +62,16 @@ heads-up if it affects StudLume):
   personal data collection.
 - **No game files bundled**: only the free-license assets inventoried in
   [`docs/ASSETS.md`](docs/ASSETS.md) are packaged.
-- **Release signing**: CI release builds use a dedicated release keystore
-  supplied only through encrypted GitHub Actions secrets and fail back to the
-  debug key when the secrets are absent; release APKs are arm64-v8a only.
+- **Release signing**: CI release builds use only the dedicated release
+  keystore supplied through encrypted GitHub Actions secrets. The workflow
+  verifies the keystore alias/password and certificate SHA-256 fingerprint
+  before building, verifies the built APK's signer before uploading, and has
+  no debug-key fallback for release tasks (`assembleRelease` fails in Gradle
+  if signing is not configured). If the release secrets are missing, CI
+  emits a loud warning and exports only a clearly named, debug-signed
+  development artifact (`StudLume-0.1.0-arm64-v8a-development.apk`) that is
+  never published to GitHub Releases. Published release APKs are arm64-v8a
+  only and signed by the StudLume release certificate.
 
 This document describes the current engineering scope and reporting process,
 not a legal certification or compliance guarantee.
