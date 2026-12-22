@@ -161,7 +161,9 @@ public class LauncherActivity extends Activity {
                 .putLong(KEY_LAST_ATTEMPT, System.currentTimeMillis())
                 .apply();
         try {
-            startActivity(new Intent(this, MainActivity.class));
+            Intent gameIntent = new Intent(this, MainActivity.class);
+            gameIntent.putExtras(getIntent());
+            startActivity(gameIntent);
             finish();
         } catch (Throwable t) {
             String trace = stackTrace(t);

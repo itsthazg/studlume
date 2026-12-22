@@ -6,11 +6,13 @@
 //! - [`player`]: R6 avatar, physics body and movement
 //! - [`camera`]: third-person orbit camera
 //! - [`input`]: touch and keyboard/mouse input
+//! - [`benchmark`]: one-shot GPU profiling benchmark mode
 //! - [`lighting`]: sun, sky, fog, bloom and day/night cycle
 //! - [`ui`]: Game HUD, pause menu and touch overlay
 //! - [`templates`]: template registry and world builders
 //! - [`loading`]: boot splash, loading screen and main menu flow
 
+pub mod benchmark;
 pub mod camera;
 pub mod constants;
 pub mod fonts;
@@ -658,6 +660,7 @@ pub fn main() {
         .add_plugins((
             camera::CameraPlugin,
             lighting::LightingPlugin,
+            benchmark::BenchmarkPlugin,
             templates::TemplatePlugin,
             player::PlayerPlugin,
             input::InputPlugin,

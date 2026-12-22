@@ -81,10 +81,17 @@ fn gather_input(
     mouse_scroll: Res<AccumulatedMouseScroll>,
     touches: Res<Touches>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    benchmark: Res<crate::benchmark::BenchmarkRun>,
     mut input: ResMut<PlayerInput>,
     mut controls: ResMut<touch::TouchControls>,
     blocked: Res<touch::TouchBlockedZones>,
 ) {
+    // Benchmark runs keep the camera and player fixed: ignore all input so
+    // frame times are comparable between scenarios.
+    if benchmark.is_active() {
+        input.reset();
+        return;
+    }
     // --- Keyboard: WASD / arrow keys (camera-relative) and jump. ---
     let mut next = PlayerInput {
         move_axis: keyboard_move_axis(&keys),

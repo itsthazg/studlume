@@ -24,6 +24,11 @@ import java.io.StringWriter;
  * when the process dies without a Rust panic.
  */
 public class MainActivity extends GameActivity {
+    /** Launch extra read from LauncherActivity to start the P0 benchmark. */
+    private static final String BENCHMARK_EXTRA = "studlume_benchmark";
+    /** Trigger file read and deleted by the Rust benchmark module. */
+    private static final String BENCHMARK_TRIGGER_FILE = "benchmark.txt";
+
     static {
         System.loadLibrary("studlume");
     }
@@ -31,8 +36,44 @@ public class MainActivity extends GameActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         log("JAVA onCreate begin version=" + BuildConfig.VERSION_CODE);
+        // Must run before super.onCreate(): GameActivity starts the native
+        // entry point from onCreate, and the Rust side reads the trigger
+        // when gameplay starts a moment later.
+        handleBenchmarkIntent(getIntent());
         super.onCreate(savedInstanceState);
         log("JAVA onCreate end");
+    }
+
+    /**
+     * Writes or clears the benchmark trigger file in the app-specific
+     * external files directory. A normal launch always clears a stale
+     * trigger left by a crashed benchmark run so it can never enter
+     * benchmark mode unexpectedly.
+     */
+    private void handleBenchmarkIntent(Intent intent) {
+        File dir = getExternalFilesDir(null);
+        if (dir == null) {
+            return;
+        }
+        File trigger = new File(dir, BENCHMARK_TRIGGER_FILE);
+        boolean requested = intent != null
+                && (intent.getBooleanExtra(BENCHMARK_EXTRA, false)
+                || "1".equals(intent.getStringExtra(BENCHMARK_EXTRA)));
+        if (!requested) {
+            if (trigger.exists()) {
+                // Diagnostics are best-effort; a failed delete only means a
+                // stale trigger may run the benchmark once more.
+                //noinspection ResultOfMethodCallIgnored
+                trigger.delete();
+            }
+            return;
+        }
+        try (FileWriter out = new FileWriter(trigger, false)) {
+            out.write("1\n");
+            log("JAVA benchmark requested");
+        } catch (IOException e) {
+            log("JAVA benchmark trigger write failed: " + e);
+        }
     }
 
     @Override
@@ -82,7 +123,15 @@ public class MainActivity extends GameActivity {
         super.onNewIntent(intent);
         // With launchMode="singleTask", reopening the app while the game is
         // already running lands here instead of creating a second Activity
-        // and a second engine event loop.
+        // and a second engine event loop. Benchmark mode reads its trigger
+        // only when gameplay starts, so a hot relaunch cannot start it (the
+        // trigger is deliberately not written, or it would fire on the next
+        // cold launch): force-stop first.
+        if (intent != null
+                && (intent.getBooleanExtra(BENCHMARK_EXTRA, false)
+                || "1".equals(intent.getStringExtra(BENCHMARK_EXTRA)))) {
+            log("JAVA benchmark extra ignored: app already running; force-stop first");
+        }
         log("JAVA onNewIntent");
     }
 

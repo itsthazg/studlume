@@ -444,8 +444,14 @@ impl Plugin for UiPlugin {
 fn toggle_pause_key(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<AppState>>,
+    benchmark: Res<crate::benchmark::BenchmarkRun>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
+    // Never open the pause menu mid-benchmark: virtual time and the HUD
+    // would change and skew the remaining scenarios.
+    if benchmark.is_active() {
+        return;
+    }
     if keys.just_pressed(KeyCode::Escape) {
         next_state.set(match state.get() {
             AppState::Playing => AppState::Paused,
@@ -472,6 +478,7 @@ fn on_pause_action(
     activate: On<Activate>,
     actions: Query<&PauseAction>,
     state: Res<State<AppState>>,
+    benchmark: Res<crate::benchmark::BenchmarkRun>,
     mut next_state: ResMut<NextState<AppState>>,
     mut respawn_requests: MessageWriter<RespawnPlayer>,
     mut load_template_requests: MessageWriter<LoadTemplate>,
@@ -481,6 +488,11 @@ fn on_pause_action(
     mut chat: ResMut<ChatLog>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    // Benchmark runs ignore every menu action so the HUD menu button (or a
+    // stray tap) cannot pause, reload the world or exit mid-run.
+    if benchmark.is_active() {
+        return;
+    }
     let Ok(action) = actions.get(activate.entity) else {
         return;
     };
@@ -542,8 +554,12 @@ fn on_pause_action(
 fn on_hotbar_slot_activate(
     activate: On<Activate>,
     slots: Query<&hud::HotbarSlot>,
+    benchmark: Res<crate::benchmark::BenchmarkRun>,
     mut selection: ResMut<HotbarSelection>,
 ) {
+    if benchmark.is_active() {
+        return;
+    }
     if let Ok(slot) = slots.get(activate.entity) {
         selection.select(slot.0);
     }

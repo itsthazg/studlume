@@ -131,6 +131,7 @@ fn set_rect(node: &mut Node, top_left: Vec2, size: f32) {
 pub(super) fn update_touch_overlay(
     state: Res<State<AppState>>,
     controls: Res<TouchControls>,
+    benchmark: Res<crate::benchmark::BenchmarkControls>,
     mut nodes: ParamSet<(
         Query<&mut Node, With<TouchOverlayRoot>>,
         Query<&mut Node, With<TouchJoystickBase>>,
@@ -138,7 +139,7 @@ pub(super) fn update_touch_overlay(
         Query<(&mut Node, &mut BackgroundColor, &mut UiTransform), With<TouchJumpButton>>,
     )>,
 ) {
-    let visible = controls.visible && *state.get() == AppState::Playing;
+    let visible = controls.visible && *state.get() == AppState::Playing && benchmark.ui;
     if let Ok(mut root) = nodes.p0().single_mut() {
         let display = if visible {
             Display::Flex

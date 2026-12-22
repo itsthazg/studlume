@@ -43,7 +43,7 @@ use bevy::{
     time::{Real, Virtual},
 };
 
-use crate::{GameSet, camera::MainCamera, player::Player};
+use crate::{GameSet, benchmark::BenchmarkControls, camera::MainCamera, player::Player};
 
 /// Sun illuminance at full daylight (lux), before `Lighting::brightness`.
 ///
@@ -1428,14 +1428,16 @@ fn apply_lighting(
     mut ambient: ResMut<GlobalAmbientLight>,
     mut clear_color: ResMut<ClearColor>,
     mut last_quality: Local<Option<QualityPreset>>,
+    benchmark: Res<BenchmarkControls>,
     mut sun_query: SunQuery,
     mut moon_query: MoonQuery,
     mut camera_query: LightingCameraQuery,
     mut commands: Commands,
 ) {
     // Advance the day/night cycle on virtual time (pauses with the game).
+    // Benchmark scenarios can freeze the clock to isolate static lighting.
     let dt = virtual_time.delta_secs();
-    if lighting.day_cycle_hours_per_second != 0.0 && dt > 0.0 {
+    if benchmark.day_night && lighting.day_cycle_hours_per_second != 0.0 && dt > 0.0 {
         lighting.clock_time =
             (lighting.clock_time + dt * lighting.day_cycle_hours_per_second).rem_euclid(24.0);
     }
@@ -1472,7 +1474,7 @@ fn apply_lighting(
         if light.color != color {
             light.color = color;
         }
-        let shadows = sun_shadows_enabled(params.day);
+        let shadows = benchmark.shadows && sun_shadows_enabled(params.day);
         if light.shadow_maps_enabled != shadows {
             light.shadow_maps_enabled = shadows;
         }
@@ -1531,23 +1533,33 @@ fn apply_lighting(
     // Painted FreeStylized cubemap for the current phase when available;
     // the procedural cubemap is only rebuilt (and only used) for phases
     // whose painted sky has not loaded, so a missing asset can never
-    // blank the sky.
+    // blank the sky. Benchmark scenarios can force the procedural path and
+    // freeze its regeneration independently of the painted assets.
     let phase = sky_phase(&params);
-    let painted_sky = free_sky.handle_for(phase);
+    let painted_sky = if benchmark.force_procedural_sky {
+        None
+    } else {
+        free_sky.handle_for(phase)
+    };
     if painted_sky.is_none() {
         // Procedural sky cubemap. Rebuild immediately when the sky
         // resolution changes, otherwise refresh on a timer while the
-        // time of day moves.
+        // time of day moves (unless the benchmark freezes regeneration).
         let face_size = quality.sky_face_size();
         let refresh_interval = quality.sky_refresh_interval();
-        sky_image.timer += real_time.delta_secs();
+        if benchmark.sky_refresh {
+            sky_image.timer += real_time.delta_secs();
+        }
         if face_size != sky_image.face_size {
             let image = build_sky_image(face_size, &params);
             sky_image.handle = images.add(image);
             sky_image.face_size = face_size;
             sky_image.timer = 0.0;
             sky_image.last = Some(params);
-        } else if sky_image.last != Some(params) && sky_image.timer >= refresh_interval {
+        } else if benchmark.sky_refresh
+            && sky_image.last != Some(params)
+            && sky_image.timer >= refresh_interval
+        {
             if let Some(mut image) = images.get_mut(&sky_image.handle)
                 && let Some(data) = image.data.as_mut()
             {

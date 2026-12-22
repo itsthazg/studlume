@@ -3,7 +3,7 @@
 Important engineering decisions for `studlume`.
 
 > Status note: entries are chronological. The current release is `v0.1.0`
-> (`versionCode 44`); the **v44** entry supersedes earlier Android rendering
+> (`versionCode 45`); the **v44** entry supersedes earlier Android rendering
 > and UI-palette statements listed there. The early reference sections below
 > are kept in sync with the current code.
 
@@ -801,6 +801,38 @@ Important engineering decisions for `studlume`.
   - **Still pending**: launcher icon replacement needs the user-supplied
     icon (`/sdcard/project/icon.png` was not present); device FPS and visual
     verification of v44 still need a fresh device log/screenshot/FPS.
+- v45 graphics optimization campaign, phase P0 (benchmark mode):
+  - Added `src/benchmark.rs` (`BenchmarkPlugin`, `BenchmarkRun`,
+    `BenchmarkControls`, `SCENARIOS`, `summarize_frame_times`). A one-shot
+    cold-launch run on the Baseplate world keeps the camera, player, physics,
+    animation and lighting systems running while locking player input and
+    cycling through 7 scenarios: `baseline`, `no_ui`, `no_shadows`,
+    `no_day_night`, `sky_static` (forced procedural sky, refresh frozen),
+    `sky_refresh` (forced procedural sky, normal refresh) and `all_off`.
+    Each scenario resets Medium quality, 14:00 clock, default day-cycle speed,
+    player spawn and a snapped camera, discards 1.5 s warmup, then samples
+    6.0 s of `Time<Real>` frame deltas; results log frames, seconds, average
+    FPS, 1% low FPS, p99 ms and max ms, and the app exits after the last
+    scenario. Results go to `benchmark-results.log` and `rust-crash.log` on
+    Android (reset per run), stdout on desktop.
+  - Triggering: Android launch extra `studlume_benchmark` forwarded from
+    `LauncherActivity` to `MainActivity`, which writes `benchmark.txt` in the
+    app-specific external files directory before `super.onCreate`; Rust
+    consumes and deletes it on entering `Playing` (force-stop first; a hot
+    relaunch logs that the extra was ignored). Desktop uses
+    `STUDLUME_BENCHMARK=1`.
+  - Wiring: `src/lib.rs` registers the module/plugin; `src/lighting/mod.rs`
+    honors `BenchmarkControls` for shadows, day/night clock advance, forced
+    procedural sky and refresh timer; `src/player/mod.rs` keeps the blob
+    shadow hidden when benchmark shadows are off; `src/input/mod.rs` ignores
+    all input while a run is active; `src/ui/mod.rs` blocks pause/keyboard
+    toggles, menu actions and hotbar clicks mid-run; `src/ui/touch.rs` hides
+    the touch overlay when benchmark UI is off. `src/ui/hud.rs`'s `HudRoot`
+    is set to `Display::None` by the benchmark for the `no_ui` scenarios.
+  - Added `docs/GRAPHICS_OPTIMIZATION.md` with the P0–P4 plan, exact files
+    per phase, benchmark procedure and target-device result table; P1–P4 are
+    not implemented until P0 results are recorded from the device.
+  - Release metadata bumps `versionCode` to 45 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -814,7 +846,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 44`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 45`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

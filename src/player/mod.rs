@@ -17,6 +17,7 @@ use bevy::{
 
 use crate::{
     GameSet,
+    benchmark::BenchmarkControls,
     camera::{MainCamera, OrbitCamera},
     constants::*,
     input::PlayerInput,
@@ -535,6 +536,7 @@ fn spawn_player_shadow(
 #[allow(clippy::type_complexity)]
 fn update_player_shadow(
     lighting: Res<Lighting>,
+    benchmark: Res<BenchmarkControls>,
     players: Query<
         (Entity, &Transform, &RayCaster, &RayHits),
         (With<Player>, Without<PlayerShadow>),
@@ -544,7 +546,10 @@ fn update_player_shadow(
     let Ok((mut shadow_transform, mut visibility)) = shadows.single_mut() else {
         return;
     };
-    if sun_shadows_enabled(sky_params(lighting.clock_time).day) {
+    // Keep the blob hidden whenever real sun shadows are enabled, and also
+    // when a benchmark disables shadow rendering so "no shadows" has no
+    // fallback disc cost.
+    if !benchmark.shadows || sun_shadows_enabled(sky_params(lighting.clock_time).day) {
         if *visibility != Visibility::Hidden {
             *visibility = Visibility::Hidden;
         }

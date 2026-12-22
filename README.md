@@ -74,6 +74,7 @@ src/
   android_gles.rs   Android GLES shader patches, placeholder shadow bindings
   constants.rs      Stud-to-meter conversion and template defaults
   fonts.rs          Baloo 2 font loading and default-font assignment
+  benchmark.rs      One-shot GPU profiling benchmark mode and frame-time stats
   player/           Avatar/character model, physics body, movement, animation, health, respawn
   camera/           Third-person orbit camera, settings and SnapCamera
   input/            Unified PlayerInput; keyboard/mouse + touch gesture modules
@@ -86,9 +87,29 @@ src/
                     overlay and button styling/observers
 assets/             Fonts, skyboxes, textures, models, boot artwork (see docs/ASSETS.md)
 android/            Gradle project that packages libstudlume.so
-docs/               DECISIONS.md, ASSETS.md, MULTIPLAYER_EDITOR.md
+docs/               DECISIONS.md, ASSETS.md, GRAPHICS_OPTIMIZATION.md, MULTIPLAYER_EDITOR.md
 .github/workflows/  CI checks and the Android APK release build
 ```
+
+## GPU profiling benchmark (P0)
+
+The graphics optimization campaign is planned phase by phase in
+[`docs/GRAPHICS_OPTIMIZATION.md`](docs/GRAPHICS_OPTIMIZATION.md). The P0
+benchmark runs automatically on the Baseplate world, locks input and measures
+`baseline`, `no_ui`, `no_shadows`, `no_day_night`, `sky_static`,
+`sky_refresh` and `all_off` (1.5 s warmup + 6 s measurement each), then exits.
+
+On Android (force-stop first so the run starts cold):
+
+```sh
+am force-stop dev.itsthazg.studlume
+am start -n dev.itsthazg.studlume/.LauncherActivity --ez studlume_benchmark true
+```
+
+The run takes about a minute and writes `BENCH ...` result lines to
+`/storage/emulated/0/Android/data/dev.itsthazg.studlume/files/benchmark-results.log`
+(also copied into `rust-crash.log`). On desktop run
+`STUDLUME_BENCHMARK=1 cargo run --release`; result lines print to stdout.
 
 System ordering in `Update` follows `GameSet`:
 `Input → Camera → Movement → Lighting → Ui`.
