@@ -3,7 +3,7 @@
 Important engineering decisions for `studlume`.
 
 > Status note: entries are chronological. The current release is `v0.1.0`
-> (`versionCode 45`); the **v44** entry supersedes earlier Android rendering
+> (`versionCode 46`); the **v44** entry supersedes earlier Android rendering
 > and UI-palette statements listed there. The early reference sections below
 > are kept in sync with the current code.
 
@@ -798,9 +798,9 @@ Important engineering decisions for `studlume`.
     host-authoritative multiplayer and world-editor architecture. No network
     or editor code is implemented; the app remains offline with no Android
     permissions.
-  - **Still pending**: launcher icon replacement needs the user-supplied
-    icon (`/sdcard/project/icon.png` was not present); device FPS and visual
-    verification of v44 still need a fresh device log/screenshot/FPS.
+  - **Still pending**: device FPS and visual verification of v44 still need a
+    fresh device log/screenshot/FPS (the launcher icon item was resolved in
+    v46).
 - v45 graphics optimization campaign, phase P0 (benchmark mode):
   - Added `src/benchmark.rs` (`BenchmarkPlugin`, `BenchmarkRun`,
     `BenchmarkControls`, `SCENARIOS`, `summarize_frame_times`). A one-shot
@@ -833,6 +833,15 @@ Important engineering decisions for `studlume`.
     per phase, benchmark procedure and target-device result table; P1–P4 are
     not implemented until P0 results are recorded from the device.
   - Release metadata bumps `versionCode` to 45 (`versionName 0.1.0`).
+- v46 launcher icon replacement:
+  - Replaced every launcher density (`mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}`)
+    `ic_launcher.png` and `ic_launcher_round.png` with the user-supplied
+    `/sdcard/project/icon.png` (1024x1024 RGB), Lanczos-downscaled to 48, 72,
+    96, 144 and 192 px and saved as optimized RGB PNGs. Both square and round
+    entries use the same full-bleed artwork, matching the previous icon
+    convention; Android launchers apply their own mask.
+  - Updated the icon row in `docs/ASSETS.md` and cleared the pending icon item.
+  - Release metadata bumps `versionCode` to 46 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -846,7 +855,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 45`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 46`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
