@@ -4,10 +4,18 @@
 //! (`Pickable::IGNORE` everywhere) so it cannot block HUD buttons. The overlay
 //! is shown only while playing and only when [`TouchControls::visible`] is set
 //! (true by default on Android, and on other platforms after any touch).
+//!
+//! Styling matches the HUD's deep-navy glass + warm amber palette: a
+//! translucent navy joystick well with an amber halo, an amber-gradient knob
+//! and a warm glass JUMP trigger that lights up while held.
 
 use bevy::{picking::Pickable, prelude::*};
 
 use crate::{AppState, input::touch::TouchControls};
+
+use super::{
+    COLOR_ACCENT, COLOR_GLASS_BOTTOM, COLOR_TEXT, amber_gradient, linear_gradient, text_shadow,
+};
 
 /// Root of the full-screen, non-interactive touch controls overlay.
 #[derive(Component, Debug)]
@@ -22,19 +30,14 @@ pub(super) struct TouchJoystickKnob;
 #[derive(Component, Debug)]
 pub(super) struct TouchJumpButton;
 
-const JOYSTICK_BASE_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.1);
-const JOYSTICK_BASE_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.32);
-const JOYSTICK_KNOB_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.38);
-const JUMP_BUTTON_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
-const JUMP_BUTTON_HELD_COLOR: Color = Color::srgba(1.0, 0.85, 0.3, 0.38);
-const JUMP_BUTTON_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.42);
-const JUMP_LABEL_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.92);
+const JUMP_BUTTON_IDLE: Color = Color::srgba(0.07, 0.10, 0.16, 0.58);
+const JUMP_BUTTON_HELD: Color = Color::srgba(0.90, 0.49, 0.13, 0.82);
 
 fn circle_node() -> Node {
     Node {
         position_type: PositionType::Absolute,
         border_radius: BorderRadius::MAX,
-        border: UiRect::all(px(3)),
+        border: UiRect::all(px(2)),
         ..default()
     }
 }
@@ -57,8 +60,14 @@ pub(super) fn spawn_touch_overlay(mut commands: Commands) {
                 TouchJoystickBase,
                 Pickable::IGNORE,
                 circle_node(),
-                BackgroundColor(JOYSTICK_BASE_COLOR),
-                BorderColor::all(JOYSTICK_BASE_BORDER),
+                BackgroundColor(COLOR_GLASS_BOTTOM),
+                linear_gradient(
+                    LinearGradient::TO_BOTTOM_RIGHT,
+                    Color::srgba(0.16, 0.20, 0.30, 0.56),
+                    Color::srgba(0.035, 0.05, 0.09, 0.50),
+                ),
+                BorderColor::all(Color::srgba(1.0, 0.70, 0.32, 0.46)),
+                Outline::new(px(4), px(4), Color::srgba(1.0, 0.70, 0.32, 0.10)),
             ),
             (
                 Name::new("Touch Joystick Knob"),
@@ -66,18 +75,22 @@ pub(super) fn spawn_touch_overlay(mut commands: Commands) {
                 Pickable::IGNORE,
                 Node {
                     position_type: PositionType::Absolute,
+                    border: UiRect::all(px(2)),
                     border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                BackgroundColor(JOYSTICK_KNOB_COLOR),
+                amber_gradient(),
+                BorderColor::all(Color::srgba(1.0, 0.93, 0.80, 0.72)),
+                Outline::new(px(2), px(1), Color::srgba(0.0, 0.0, 0.0, 0.24)),
             ),
             (
                 Name::new("Touch Jump Button"),
                 TouchJumpButton,
                 Pickable::IGNORE,
                 circle_node(),
-                BackgroundColor(JUMP_BUTTON_COLOR),
-                BorderColor::all(JUMP_BUTTON_BORDER),
+                BackgroundColor(JUMP_BUTTON_IDLE),
+                BorderColor::all(COLOR_ACCENT),
+                Outline::new(px(5), px(5), Color::srgba(1.0, 0.64, 0.26, 0.12)),
                 children![(
                     Text::new("JUMP"),
                     Pickable::IGNORE,
@@ -85,7 +98,8 @@ pub(super) fn spawn_touch_overlay(mut commands: Commands) {
                         font_size: FontSize::Px(13.0),
                         ..default()
                     },
-                    TextColor(JUMP_LABEL_COLOR),
+                    TextColor(COLOR_TEXT),
+                    text_shadow(),
                 )],
             ),
         ],
@@ -152,7 +166,7 @@ pub(super) fn update_touch_overlay(
     }
 
     let knob_center = controls.joystick_knob_center();
-    let knob_radius = radius * 0.42;
+    let knob_radius = radius * 0.40;
     if let Ok(mut knob) = nodes.p2().single_mut() {
         set_rect(
             &mut knob,
@@ -170,9 +184,9 @@ pub(super) fn update_touch_overlay(
         );
         let held = controls.jump_held();
         let color = if held {
-            JUMP_BUTTON_HELD_COLOR
+            JUMP_BUTTON_HELD
         } else {
-            JUMP_BUTTON_COLOR
+            JUMP_BUTTON_IDLE
         };
         if background.0 != color {
             background.0 = color;
@@ -181,5 +195,37 @@ pub(super) fn update_touch_overlay(
         if transform.scale != scale {
             transform.scale = scale;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn touch_overlay_spawns_single_controls() {
+        let mut world = World::new();
+        world
+            .run_system_once(spawn_touch_overlay)
+            .expect("touch overlay should spawn");
+        let mut holes = world.query::<(&TouchOverlayRoot, &Node)>();
+        let (_, root) = holes.single(&world).expect("one overlay root");
+        assert_eq!(root.width, percent(100));
+
+        let mut bases = world.query::<&TouchJoystickBase>();
+        assert_eq!(bases.iter(&world).count(), 1);
+        let mut knobs = world.query::<&TouchJoystickKnob>();
+        assert_eq!(knobs.iter(&world).count(), 1);
+        let mut jumps = world.query::<&TouchJumpButton>();
+        assert_eq!(jumps.iter(&world).count(), 1);
+    }
+
+    #[test]
+    fn held_jump_color_is_brighter_than_idle() {
+        let idle = JUMP_BUTTON_IDLE.to_linear();
+        let held = JUMP_BUTTON_HELD.to_linear();
+        assert!(held.alpha > idle.alpha);
+        assert!(held.red > idle.red);
     }
 }

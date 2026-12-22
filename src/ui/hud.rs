@@ -4,6 +4,10 @@
 //! Everything is spawned when entering [`AppState::Playing`] and despawned
 //! when leaving it (`DespawnOnExit`), so the pause menu owns the screen while
 //! paused.
+//!
+//! Styling follows the shared deep-navy glass + warm amber language from
+//! [`super`]: gradient glass clusters with soft shadows, warm off-white text,
+//! amber brand accents and outlined, springy hotbar slots.
 
 use bevy::{
     picking::{Pickable, hover::Hovered},
@@ -21,9 +25,10 @@ use crate::{
 };
 
 use super::{
-    ButtonColors, ButtonSelected, CHAT_VISIBLE_LINES, COLOR_BORDER_SUBTLE, COLOR_PANEL, COLOR_TEXT,
-    COLOR_TEXT_DIM, ChatLog, HOTBAR_ITEMS, HotbarSelection, PauseAction, TOP_BAR_HEIGHT,
-    chat_author_color, text_node, text_shadow,
+    ButtonColors, ButtonSelected, CHAT_VISIBLE_LINES, COLOR_ACCENT, COLOR_ACCENT_BRIGHT,
+    COLOR_ACCENT_DEEP, COLOR_BORDER_SUBTLE, COLOR_TEXT, COLOR_TEXT_DIM, COLOR_TEXT_MUTED, ChatLog,
+    HOTBAR_ITEMS, HotbarSelection, PauseAction, TOP_BAR_HEIGHT, amber_gradient, chat_author_color,
+    glass_gradient, linear_gradient, surface_shadow, text_node, text_shadow,
 };
 
 /// Hotbar slot size in logical pixels.
@@ -39,16 +44,12 @@ pub const HOTBAR_DOCK_HEALTH_HEIGHT: f32 = 20.0;
 /// Total hotbar width (4 slots, 3 gaps).
 pub const HOTBAR_WIDTH: f32 = 4.0 * HOTBAR_SLOT_SIZE + 3.0 * HOTBAR_GAP;
 
-/// Soft drop shadow under the floating HUD panels.
-fn hud_shadow() -> BoxShadow {
-    BoxShadow::new(
-        Color::srgba(0.0, 0.0, 0.0, 0.35),
-        px(0),
-        px(3),
-        px(0),
-        px(10),
-    )
-}
+/// Dark navy used for glyphs/text drawn on bright amber controls.
+const COLOR_ON_AMBER: Color = Color::srgb(0.075, 0.10, 0.16);
+/// Success jade for the FPS indicator and high-health bar.
+const COLOR_JADE: Color = Color::srgb(0.32, 0.85, 0.60);
+/// Warm red for danger/low-health accents.
+const COLOR_CRIMSON: Color = Color::srgb(1.0, 0.38, 0.34);
 
 /// Root marker of the in-game HUD.
 #[derive(Component, Debug)]
@@ -113,23 +114,23 @@ fn hamburger_bar() -> impl Bundle {
     (
         Pickable::IGNORE,
         Node {
-            width: px(16),
+            width: px(14),
             height: px(2),
             border_radius: BorderRadius::all(px(1)),
             ..default()
         },
-        BackgroundColor(COLOR_TEXT),
+        BackgroundColor(COLOR_ON_AMBER),
     )
 }
 
 fn menu_button() -> impl Bundle {
     let colors = ButtonColors::simple(
-        Color::srgba(1.0, 1.0, 1.0, 0.10),
-        Color::srgba(1.0, 1.0, 1.0, 0.22),
-        Color::srgba(1.0, 1.0, 1.0, 0.30),
-        Color::srgba(1.0, 1.0, 1.0, 0.16),
-        Color::srgba(1.0, 1.0, 1.0, 0.38),
-        Color::srgba(1.0, 1.0, 1.0, 0.50),
+        COLOR_ACCENT,
+        COLOR_ACCENT_BRIGHT,
+        COLOR_ACCENT_DEEP,
+        Color::srgb(0.90, 0.52, 0.16),
+        Color::srgb(1.0, 0.88, 0.64),
+        Color::srgb(0.64, 0.31, 0.06),
     );
     (
         Name::new("Menu Button"),
@@ -139,18 +140,20 @@ fn menu_button() -> impl Bundle {
         PauseAction::OpenMenu,
         colors,
         Node {
-            width: px(38),
-            height: px(38),
+            width: px(36),
+            height: px(36),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            row_gap: px(4),
+            row_gap: px(3),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(12)),
+            border_radius: BorderRadius::all(px(11)),
             ..default()
         },
         BackgroundColor(colors.normal),
         BorderColor::all(colors.border_normal),
+        Outline::new(px(2), px(0), Color::NONE),
+        surface_shadow(0.35, 2.0, 6.0),
         children![hamburger_bar(), hamburger_bar(), hamburger_bar()],
     )
 }
@@ -172,68 +175,111 @@ fn top_bar(title: String) -> impl Bundle {
             column_gap: px(8),
             ..default()
         },
+        children![top_bar_left(title), top_bar_right()],
+    )
+}
+
+fn top_bar_left(title: String) -> impl Bundle {
+    (
+        Name::new("Top Bar Left"),
+        Pickable::IGNORE,
+        Node {
+            height: px(38),
+            padding: UiRect::axes(px(5), px(0)),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(10),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(15)),
+            ..default()
+        },
+        glass_gradient(),
+        BorderColor::all(COLOR_BORDER_SUBTLE),
+        surface_shadow(0.35, 3.0, 10.0),
         children![
+            menu_button(),
             (
-                Name::new("Top Bar Left"),
                 Pickable::IGNORE,
                 Node {
-                    height: px(38),
-                    padding: UiRect::horizontal(px(8)),
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(10),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(16)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(0),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
-                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
-                hud_shadow(),
                 children![
-                    menu_button(),
                     (
                         TopBarTitle,
-                        text_node(title, 16.0, COLOR_TEXT),
+                        text_node(title, 15.0, COLOR_TEXT),
                         text_shadow(),
                     ),
+                    text_node("NOW PLAYING", 8.0, COLOR_ACCENT_BRIGHT),
                 ],
-            ),
-            (
-                Name::new("Top Bar Right"),
-                Pickable::IGNORE,
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(8),
-                    ..default()
-                },
-                children![player_chip(), clock_chip(), fps_chip()],
             ),
         ],
     )
 }
 
-fn hud_pill() -> Node {
-    Node {
-        height: px(36),
-        padding: UiRect::horizontal(px(12)),
-        flex_direction: FlexDirection::Row,
-        align_items: AlignItems::Center,
-        column_gap: px(6),
-        border: UiRect::all(px(1)),
-        border_radius: BorderRadius::all(px(16)),
-        ..default()
-    }
+fn top_bar_right() -> impl Bundle {
+    (
+        Name::new("Top Bar Right"),
+        Pickable::IGNORE,
+        Node {
+            height: px(34),
+            padding: UiRect::horizontal(px(10)),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(8),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(15)),
+            ..default()
+        },
+        glass_gradient(),
+        BorderColor::all(COLOR_BORDER_SUBTLE),
+        surface_shadow(0.30, 2.0, 8.0),
+        children![
+            player_chip(),
+            chip_divider(),
+            clock_chip(),
+            chip_divider(),
+            fps_chip(),
+        ],
+    )
+}
+
+fn chip_divider() -> impl Bundle {
+    (
+        Pickable::IGNORE,
+        Node {
+            width: px(1),
+            height: px(16),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(1.0, 0.92, 0.80, 0.14)),
+    )
 }
 
 fn clock_chip() -> impl Bundle {
     (
         Name::new("Clock Chip"),
         Pickable::IGNORE,
-        hud_pill(),
-        BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
-        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
-        children![(TopBarClock, text_node("14:00", 13.0, COLOR_TEXT_DIM))],
+        Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(5),
+            ..default()
+        },
+        children![
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: px(11),
+                    height: px(11),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                amber_gradient(),
+            ),
+            (TopBarClock, text_node("14:00", 12.0, COLOR_TEXT)),
+        ],
     )
 }
 
@@ -242,17 +288,24 @@ fn fps_chip() -> impl Bundle {
         Name::new("FPS Chip"),
         Pickable::IGNORE,
         Node {
-            height: px(28),
-            padding: UiRect::horizontal(px(9)),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(12)),
+            column_gap: px(5),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
-        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
-        children![(DisplayingFps, text_node("-- FPS", 11.0, COLOR_TEXT_DIM))],
+        children![
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: px(7),
+                    height: px(7),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(COLOR_JADE),
+            ),
+            (DisplayingFps, text_node("-- FPS", 10.5, COLOR_TEXT_DIM)),
+        ],
     )
 }
 
@@ -260,21 +313,24 @@ fn player_chip() -> impl Bundle {
     (
         Name::new("Player Chip"),
         Pickable::IGNORE,
-        hud_pill(),
-        BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.66)),
-        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
+        Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(5),
+            ..default()
+        },
         children![
             (
                 Pickable::IGNORE,
                 Node {
-                    width: px(14),
-                    height: px(14),
+                    width: px(12),
+                    height: px(12),
                     border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.97, 0.82, 0.16)),
+                amber_gradient(),
             ),
-            text_node("1", 12.0, COLOR_TEXT_DIM),
+            text_node("1", 12.0, COLOR_TEXT),
         ],
     )
 }
@@ -306,15 +362,23 @@ fn chat_box() -> impl Bundle {
             position_type: PositionType::Absolute,
             left: px(12),
             top: px(TOP_BAR_HEIGHT + 6.0),
-            width: px(240),
+            width: px(238),
             max_width: percent(46),
             padding: UiRect::axes(px(12), px(8)),
             flex_direction: FlexDirection::Column,
             row_gap: px(2),
-            border_radius: BorderRadius::all(px(14)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(15)),
+            overflow: Overflow::clip(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.34)),
+        linear_gradient(
+            LinearGradient::TO_BOTTOM,
+            Color::srgba(0.075, 0.105, 0.17, 0.78),
+            Color::srgba(0.03, 0.045, 0.08, 0.66),
+        ),
+        BorderColor::all(COLOR_BORDER_SUBTLE),
+        surface_shadow(0.28, 3.0, 10.0),
         children![
             (
                 Pickable::IGNORE,
@@ -323,11 +387,14 @@ fn chat_box() -> impl Bundle {
                     left: px(0),
                     top: px(8),
                     bottom: px(8),
-                    width: px(2),
+                    width: px(3),
                     border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.32, 0.82, 1.0, 0.55)),
+                BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                    ColorStop::new(COLOR_ACCENT_BRIGHT, percent(0.0)),
+                    ColorStop::new(COLOR_ACCENT, percent(100.0)),
+                ])),
             ),
             chat_line_slot(0),
             chat_line_slot(1),
@@ -364,12 +431,12 @@ fn bottom_dock() -> impl Bundle {
             align_items: AlignItems::Center,
             row_gap: px(6),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(18)),
+            border_radius: BorderRadius::all(px(20)),
             ..default()
         },
-        BackgroundColor(COLOR_PANEL),
+        glass_gradient(),
         BorderColor::all(COLOR_BORDER_SUBTLE),
-        hud_shadow(),
+        surface_shadow(0.45, 6.0, 18.0),
         children![health_row(), hotbar()],
     )
 }
@@ -378,11 +445,11 @@ fn bottom_dock() -> impl Bundle {
 pub fn health_color(fraction: f32) -> Color {
     let fraction = fraction.clamp(0.0, 1.0);
     if fraction >= 0.5 {
-        Color::srgb(0.25, 0.82, 0.38)
+        COLOR_JADE
     } else if fraction >= 0.25 {
-        Color::srgb(0.96, 0.74, 0.22)
+        Color::srgb(1.0, 0.72, 0.28)
     } else {
-        Color::srgb(0.93, 0.28, 0.26)
+        COLOR_CRIMSON
     }
 }
 
@@ -392,6 +459,7 @@ fn health_row() -> impl Bundle {
         Pickable::IGNORE,
         Node {
             width: percent(100),
+            height: px(HOTBAR_DOCK_HEALTH_HEIGHT - 6.0),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             column_gap: px(8),
@@ -401,13 +469,26 @@ fn health_row() -> impl Bundle {
             (
                 Pickable::IGNORE,
                 Node {
+                    width: px(7),
+                    height: px(7),
+                    border_radius: BorderRadius::all(px(2)),
+                    ..default()
+                },
+                UiTransform::from_rotation(Rot2::degrees(45.0)),
+                BackgroundColor(COLOR_ACCENT),
+            ),
+            (
+                Pickable::IGNORE,
+                Node {
                     flex_grow: 1.0,
-                    height: px(10),
+                    height: px(11),
+                    border: UiRect::all(px(1)),
                     border_radius: BorderRadius::MAX,
                     overflow: Overflow::clip(),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+                BackgroundColor(Color::srgba(0.015, 0.025, 0.05, 0.82)),
+                BorderColor::all(Color::srgba(1.0, 0.92, 0.80, 0.10)),
                 children![(
                     HealthBarFill,
                     Pickable::IGNORE,
@@ -415,9 +496,20 @@ fn health_row() -> impl Bundle {
                         width: percent(100),
                         height: percent(100),
                         border_radius: BorderRadius::MAX,
+                        overflow: Overflow::clip(),
                         ..default()
                     },
                     BackgroundColor(health_color(1.0)),
+                    children![(
+                        Pickable::IGNORE,
+                        Node {
+                            width: percent(100),
+                            height: px(2),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.24)),
+                    )],
                 )],
             ),
             (
@@ -449,14 +541,14 @@ fn hotbar() -> impl Bundle {
 fn hotbar_slot(index: usize) -> impl Bundle {
     let item = &HOTBAR_ITEMS[index];
     let colors = ButtonColors::selectable(
-        Color::srgba(0.07, 0.08, 0.12, 0.74),
-        Color::srgba(0.16, 0.18, 0.25, 0.88),
-        Color::srgba(0.22, 0.25, 0.34, 0.92),
-        Color::srgba(0.15, 0.22, 0.38, 0.92),
-        Color::srgba(1.0, 1.0, 1.0, 0.16),
-        Color::srgba(1.0, 1.0, 1.0, 0.42),
-        Color::srgba(1.0, 1.0, 1.0, 0.58),
-        Color::srgb(0.96, 0.98, 1.0),
+        Color::srgba(0.16, 0.21, 0.32, 0.72),
+        Color::srgba(0.24, 0.29, 0.42, 0.88),
+        Color::srgba(0.33, 0.25, 0.18, 0.94),
+        Color::srgba(0.50, 0.31, 0.12, 0.92),
+        Color::srgba(1.0, 0.92, 0.80, 0.12),
+        Color::srgba(1.0, 0.92, 0.80, 0.38),
+        COLOR_ACCENT_BRIGHT,
+        COLOR_ACCENT,
     );
 
     (
@@ -472,34 +564,40 @@ fn hotbar_slot(index: usize) -> impl Bundle {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            row_gap: px(4),
+            row_gap: px(3),
             border: UiRect::all(px(2)),
-            border_radius: BorderRadius::all(px(14)),
+            border_radius: BorderRadius::all(px(15)),
             ..default()
         },
         BackgroundColor(colors.normal),
         BorderColor::all(colors.border_normal),
+        Outline::new(px(2), px(0), Color::NONE),
         children![
             (
                 Pickable::IGNORE,
                 Node {
-                    width: px(22),
-                    height: px(22),
-                    border_radius: BorderRadius::all(px(7)),
+                    width: px(24),
+                    height: px(24),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(8)),
                     ..default()
                 },
                 BackgroundColor(item.color),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.30)),
             ),
-            text_node(item.name, 10.0, COLOR_TEXT_DIM),
+            text_node(item.name, 9.5, COLOR_TEXT_DIM),
             (
                 Pickable::IGNORE,
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(5),
-                    top: px(2),
+                    left: px(4),
+                    top: px(3),
+                    padding: UiRect::axes(px(4), px(1)),
+                    border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                children![(text_node(format!("{}", index + 1), 10.0, COLOR_TEXT_DIM))],
+                BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 0.72)),
+                children![text_node(format!("{}", index + 1), 8.5, COLOR_TEXT_MUTED)],
             ),
         ],
     )

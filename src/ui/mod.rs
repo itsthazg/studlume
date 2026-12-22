@@ -7,6 +7,11 @@
 //!   controls, with virtual time paused behind it ([`pause`]);
 //! - a non-interactive touch control overlay ([`touch`]).
 //!
+//! Visual language: deep-navy glass panels with warm amber accents. Surfaces
+//! use linear gradients, soft shadows, warm-tinted borders and generous radii;
+//! interactive controls add an outline glow and a small scale response on
+//! hover, selection and press.
+//!
 //! Buttons are headless [`Button`] widgets from the engine's UI crate. An
 //! [`Activate`] observer updates resources and state, while visuals use
 //! picking's [`Hovered`] component and the widget's `Pressed` component,
@@ -38,14 +43,79 @@ use crate::{
 /// Height of the HUD top bar in logical pixels.
 pub const TOP_BAR_HEIGHT: f32 = 46.0;
 
-/// Translucent panel background used by HUD widgets.
-pub(crate) const COLOR_PANEL: Color = Color::srgba(0.05, 0.06, 0.10, 0.46);
-/// Primary text color.
-pub(crate) const COLOR_TEXT: Color = Color::srgb(0.96, 0.97, 1.0);
+/// Top stop of the standard glass surface gradient.
+pub(crate) const COLOR_GLASS_TOP: Color = Color::srgba(0.11, 0.145, 0.225, 0.90);
+/// Bottom stop of the standard glass surface gradient.
+pub(crate) const COLOR_GLASS_BOTTOM: Color = Color::srgba(0.04, 0.058, 0.10, 0.94);
+/// Warm off-white used for primary text.
+pub(crate) const COLOR_TEXT: Color = Color::srgb(0.97, 0.95, 0.91);
 /// Secondary / dimmed text color.
-pub(crate) const COLOR_TEXT_DIM: Color = Color::srgba(0.86, 0.89, 0.96, 0.72);
-/// Subtle border around translucent panels.
-pub(crate) const COLOR_BORDER_SUBTLE: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
+pub(crate) const COLOR_TEXT_DIM: Color = Color::srgba(0.82, 0.855, 0.915, 0.78);
+/// Low-emphasis hints and captions.
+pub(crate) const COLOR_TEXT_MUTED: Color = Color::srgba(0.72, 0.77, 0.86, 0.62);
+/// Subtle warm-tinted border around translucent panels.
+pub(crate) const COLOR_BORDER_SUBTLE: Color = Color::srgba(1.0, 0.92, 0.80, 0.14);
+/// Brand accent (warm amber): primary actions, badges and active markers.
+pub(crate) const COLOR_ACCENT: Color = Color::srgb(1.0, 0.63, 0.24);
+/// Lighter amber for hovered borders and emphasised labels.
+pub(crate) const COLOR_ACCENT_BRIGHT: Color = Color::srgb(1.0, 0.78, 0.44);
+/// Deeper amber for pressed states and gradient ends.
+pub(crate) const COLOR_ACCENT_DEEP: Color = Color::srgb(0.80, 0.41, 0.10);
+/// Soft amber outline glow around a hovered or selected control.
+pub(crate) const COLOR_FOCUS_GLOW: Color = Color::srgba(1.0, 0.68, 0.30, 0.34);
+
+/// Build a two-stop linear gradient background.
+pub(crate) fn linear_gradient(angle: f32, start: Color, end: Color) -> BackgroundGradient {
+    BackgroundGradient::from(LinearGradient::new(
+        angle,
+        vec![
+            ColorStop::new(start, percent(0.0)),
+            ColorStop::new(end, percent(100.0)),
+        ],
+    ))
+}
+
+/// Standard deep-navy glass surface (top-lit slate fading to deep navy).
+pub(crate) fn glass_gradient() -> BackgroundGradient {
+    linear_gradient(
+        LinearGradient::TO_BOTTOM,
+        COLOR_GLASS_TOP,
+        COLOR_GLASS_BOTTOM,
+    )
+}
+
+/// Warm amber accent gradient for brand marks and decorative highlights.
+pub(crate) fn amber_gradient() -> BackgroundGradient {
+    linear_gradient(
+        LinearGradient::TO_BOTTOM_RIGHT,
+        Color::srgb(1.0, 0.78, 0.42),
+        Color::srgb(0.90, 0.45, 0.11),
+    )
+}
+
+/// Soft dark drop shadow used under floating glass surfaces.
+pub(crate) fn surface_shadow(alpha: f32, y: f32, blur: f32) -> BoxShadow {
+    BoxShadow::new(
+        Color::srgba(0.0, 0.0, 0.0, alpha),
+        px(0),
+        px(y),
+        px(0),
+        px(blur),
+    )
+}
+
+/// Tactile scale for an interactive button from its current state.
+pub(crate) fn button_scale(pressed: bool, selected: bool, hovered: bool) -> Vec2 {
+    if pressed {
+        Vec2::splat(0.96)
+    } else if selected {
+        Vec2::splat(1.03)
+    } else if hovered {
+        Vec2::splat(1.02)
+    } else {
+        Vec2::ONE
+    }
+}
 
 /// Bundle of text components for labels that never intercept pointer picking.
 pub(crate) fn text_node(
@@ -160,11 +230,11 @@ impl ChatLog {
 /// Color of the author name in the chat box.
 pub fn chat_author_color(author: &str) -> Color {
     match author {
-        "You" => Color::srgb(0.98, 0.85, 0.35),
-        "Tips" => Color::srgb(0.55, 0.8, 1.0),
-        "Checkpoint" | "Obby" => Color::srgb(0.45, 0.92, 0.55),
-        "System" => Color::srgb(0.72, 0.95, 0.78),
-        _ => Color::srgb(0.8, 0.84, 0.95),
+        "You" => Color::srgb(1.0, 0.76, 0.38),
+        "Tips" => Color::srgb(0.56, 0.80, 1.0),
+        "Checkpoint" | "Obby" => Color::srgb(0.42, 0.88, 0.62),
+        "System" => Color::srgb(0.98, 0.88, 0.62),
+        _ => Color::srgb(0.78, 0.83, 0.93),
     }
 }
 
@@ -496,6 +566,7 @@ fn style_buttons(
             &mut BackgroundColor,
             &mut BorderColor,
             &mut UiTransform,
+            Option<&mut Outline>,
         ),
         With<Button>,
     >,
@@ -505,8 +576,17 @@ fn style_buttons(
     let just_unpressed: HashSet<Entity> = removed_pressed.read().collect();
     let just_unselected: HashSet<Entity> = removed_selected.read().collect();
 
-    for (entity, colors, hovered, pressed, selected, mut background, mut border, mut transform) in
-        &mut buttons
+    for (
+        entity,
+        colors,
+        hovered,
+        pressed,
+        selected,
+        mut background,
+        mut border,
+        mut transform,
+        outline,
+    ) in &mut buttons
     {
         let changed = hovered.is_changed()
             || pressed.as_ref().is_some_and(Ref::is_changed)
@@ -537,16 +617,28 @@ fn style_buttons(
         if background.0 != new_background {
             background.0 = new_background;
         }
-        *border = BorderColor::all(new_border);
+        if border.top != new_border {
+            *border = BorderColor::all(new_border);
+        }
 
-        // Tactile press feedback: the node shrinks slightly while held.
-        let scale = if is_pressed {
-            Vec2::splat(0.97)
-        } else {
-            Vec2::ONE
-        };
+        // Tactile feedback: hover lifts a touch, selection stays raised and a
+        // press dips the control.
+        let scale = button_scale(is_pressed, is_selected, is_hovered);
         if transform.scale != scale {
             transform.scale = scale;
+        }
+
+        // Hovered and selected controls get a soft amber outline glow. Buttons
+        // without an `Outline` (older screens) keep their plain state colors.
+        if let Some(mut outline) = outline {
+            let glow = if !is_pressed && (is_selected || is_hovered) {
+                COLOR_FOCUS_GLOW
+            } else {
+                Color::NONE
+            };
+            if outline.color != glow {
+                outline.color = glow;
+            }
         }
     }
 }
@@ -618,6 +710,36 @@ mod tests {
             for other in &HOTBAR_ITEMS[i + 1..] {
                 assert_ne!(item.name, other.name);
             }
+        }
+    }
+
+    #[test]
+    fn button_scale_orders_interaction_states() {
+        let idle = button_scale(false, false, false);
+        let hovered = button_scale(false, false, true);
+        let selected = button_scale(false, true, false);
+        let pressed = button_scale(true, true, true);
+        assert_eq!(idle, Vec2::ONE);
+        assert!(hovered.x > idle.x);
+        assert!(selected.x > hovered.x);
+        assert!(pressed.x < 1.0 && pressed.y < 1.0);
+        // Selection wins over hover once the pointer is on the control.
+        assert_eq!(button_scale(false, true, true), selected);
+    }
+
+    #[test]
+    fn gradient_surfaces_span_top_to_bottom() {
+        use bevy::ui::Gradient;
+
+        for gradient in [glass_gradient(), amber_gradient()] {
+            assert_eq!(gradient.0.len(), 1);
+            let Gradient::Linear(linear) = &gradient.0[0] else {
+                panic!("expected a linear gradient");
+            };
+            assert_eq!(linear.stops.len(), 2);
+            assert_eq!(linear.stops[0].point, percent(0.0));
+            assert_eq!(linear.stops[1].point, percent(100.0));
+            assert_ne!(linear.stops[0].color, linear.stops[1].color);
         }
     }
 }

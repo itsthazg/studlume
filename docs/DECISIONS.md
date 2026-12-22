@@ -2,20 +2,27 @@
 
 Important engineering decisions for `studlume`.
 
+> Status note: entries are chronological. The current release is `v0.1.0`
+> (`versionCode 44`); the **v44** entry supersedes earlier Android rendering
+> and UI-palette statements listed there. The early reference sections below
+> are kept in sync with the current code.
+
 ## Engine and dependencies
 
-- **3D engine 0.20.1 + physics library 0.8.0** (exact versions pinned in Cargo.toml).
-  The engine requires edition 2024 / Rust 1.97.1; the Termux toolchain is
-  rustc/cargo 1.100.1.
-- The engine is built with `default-features = false` and only `3d`, `ui`,
-  `default_font`, `android-game-activity`. This keeps the Android binary
-  smaller by leaving out 2D, audio, etc. `3d` and `ui` already pull in
+- **Bevy 0.20.1 + Avian3D 0.8.0** (exact versions pinned in `Cargo.toml` and
+  `Cargo.lock`). Bevy requires edition 2024 / Rust 1.97.1; the Termux toolchain
+  is rustc/cargo 1.100.1.
+- Bevy is built with `default-features = false` and features `3d`, `ui`,
+  `default_font`, `android-game-activity`, `bevy_gltf`, `bevy_animation`;
+  `bevy_render` adds the `gles` feature for Android GLES. Leaving out 2D,
+  audio, etc. keeps the Android binary smaller while `3d`/`ui` pull in
   render, light, post-processing, picking and `ui_widgets`.
-- The physics library is built with `3d`, `parry-f32`, `parallel` (no default features).
-- No game files (textures, models, fonts) are bundled. Every in-world visual
-  is a procedural mesh, solid material, or runtime-generated image; UI uses
-  the engine's built-in default font. The only bundled assets are the boot
-  artwork (`assets/studlume/boot_logo*.png`).
+- Avian3D is built with `3d`, `parry-f32`, `parallel` (no default features).
+- No Mojang or other game files are bundled. Bundled assets are the Baloo 2
+  font (five weights, OFL 1.1), painted royalty-free skyboxes, grass and
+  baseplate textures, royalty-free/CC0 prop, nature and character models,
+  original boot artwork and project launcher icons. Every source, license and
+  processing step is inventoried in [`docs/ASSETS.md`](ASSETS.md).
 
 ## Units
 
@@ -84,70 +91,76 @@ Important engineering decisions for `studlume`.
 - Sun path: rises east (+X) at 6:00, high at 12:00, sets west (-X) at 18:00,
   with a -0.35 Z tilt so shadows are not axis-aligned. A non-shadow-casting
   blue moon light takes over at night.
-- Sky is a runtime-generated procedural cubemap (6 faces x face_size: 32/64/96
-  px on desktop and 32/64/64 px on Android for Low/Medium/High) with a
-  zenith/horizon gradient, sun glow/disc, moon and cube stars. It is rebuilt
-  immediately when quality changes resolution and refreshed on a timer while
-  time advances (timer uses real time so sky edits still show while paused):
-  0.5/0.3/0.2 s on desktop and 1.5/0.8/0.5 s on Android for Low/Medium/High.
+- Sky is a runtime-generated procedural cubemap (6 faces x face_size:
+  32/64/96 px for Low/Medium/High on every platform) with a
+  zenith/horizon gradient, sun glow/disc, moon and cube stars. Painted
+  cubemaps (`assets/skybox/{day,dusk,night}.png`) replace it per day phase
+  when installed; otherwise it is rebuilt immediately when quality changes
+  resolution and refreshed on a timer while time advances (timer uses real
+  time so sky edits still show while paused): 0.5/0.3/0.2 s on desktop and
+  1.5/1.2/0.8 s on Android for Low/Medium/High.
   Each rebuild precomputes the wind phase, sun azimuth, palette, sun visibility
   and cirrus tint once, replaces fixed integer `powf` calls with multiplication
   chains, and uses early-exit FBM helpers so clear-sky texels usually evaluate
   only one or two noise octaves (cumulus coverage, sun-lit shading and cirrus
   all bound the remaining octaves exactly; unit tests compare against the full
   FBM).
-- Fog is exponential on the camera (`density = fog * 0.012` per meter), color
-  matched to the sky horizon and `ClearColor`. Bloom is a camera component,
-  inserted/removed as needed, and unavailable on Low and on Android (strictly
-  gated by `post_effects_allowed`, even when HDR is active).
-- Volumetric fog is a single `FogVolume` unit cube centered on the player
-  (`VolumetricFogVolume`), scaled to a side of 22/48/88 m for
-  Low/Medium/High (half extent 11/24/44 m). The cube is kept small enough that
-  its farthest corner plus the maximum camera orbit offset (48 studs =
-  13.44 m) stays inside the sun's shadow cascade range (35/60/100 m); outside
-  the cascades directional in-scattering is zero, so fog there would only
-  darken the scene.
+- Fog is exponential-squared on the camera (`density = fog * 0.012` per
+  meter), color matched to the sky horizon and `ClearColor`. Bloom is a camera
+  component, inserted/removed as needed, and unavailable on Low and on Android
+  (strictly gated by `post_effects_allowed`, independent of HDR).
+- Volumetric fog (desktop only; see v44) is a single `FogVolume` unit cube
+  centered on the player (`VolumetricFogVolume`), scaled to a side of
+  22/48/88 m for Low/Medium/High (half extent 11/24/44 m). On desktop the cube
+  is kept small enough that its farthest corner plus the maximum camera orbit
+  offset (48 studs = 13.44 m) stays inside the sun's shadow cascade range
+  (35/50/90 m); outside the cascades directional in-scattering is zero, so
+  fog there would only darken the scene. Android never records the pass: the
+  camera `VolumetricFog` and sun `VolumetricLight` are never inserted there
+  and every preset returns 0 steps.
   - Density follows daylight and fades to zero at night (the sun is the only
     volumetric light): `density_factor = 0.0075 * day.clamp(0, 1)`, with
-    absorption 0.01, scattering 0.14, Henyey-Greenstein asymmetry 0.6 and
-    `light_intensity = 5.3`. Noon extinction is about `0.001125 /m`, so a ray
-    crossing the whole 88 m High cube loses about 9.4% (the worst diagonal plus
-    camera-offset ray still keeps over 90% transmittance), while the per-meter
-    in-scattering coefficient remains about 0.0056 for visible shafts. The fog
-    color is the sky horizon palette mixed 30% toward white so the sun
-    in-scattering picks up sunrise/sunset warmth and daylight blue.
-  - `VolumetricFog` on the camera keeps `ambient_intensity = 0`: Bevy's
+    absorption 0.01, scattering 0.22, Henyey-Greenstein asymmetry 0.6,
+    `light_intensity = 9.0` and jitter 0.25 (v34 tuning). The fog color is the
+    sky horizon palette mixed 30% toward white so the sun in-scattering picks
+    up sunrise/sunset warmth and daylight blue.
+  - `VolumetricFog` on desktop cameras keeps `ambient_intensity = 0`: Bevy's
     ambient fog term applies `exp(-ray_length * (absorption + scattering))`
     without the volume's density factor, so it collapses to black on long
     rays instead of matching the fog density. Lighting comes from the sun's
     `VolumetricLight` in-scattering, which is also what creates the light
     shafts.
-  - `apply_lighting` inserts/removes both the camera's `VolumetricFog` and the
-    sun's `VolumetricLight` based on preset and daylight (only when the preset
+  - `apply_lighting` inserts/removes the camera's `VolumetricFog` and the sun's
+    `VolumetricLight` based on preset and daylight (only when the preset
     enables the pass, `day > 0.001` and brightness > 0). With no
     `VolumetricLight`, engine fog extraction clears render-world fog state, so
     no full-screen raymarch is recorded; the `FogVolume` itself is only
     updated while the preset enables the pass (its density fades to zero at
     night).
-  - Raymarch steps are 8/16/28 for Low/Medium/High on desktop; Android disables
-    the pass on Low/Medium (0 steps) and runs 8 steps on High, where the
-    full-screen pass is bandwidth-bound.
-- Quality presets: Low (512 shadow, 1 cascade, 35 m, no bloom, MSAA off, 32 px
-  sky), Medium (1024, 2, 60 m, bloom on desktop, MSAA off, 64 px), High (2048,
-  4, 100 m, bloom on desktop, MSAA 4x on desktop / off on Android, 96 px sky
-  on desktop / 64 px on Android), default Medium.
+  - Raymarch steps are 8/16/28 for Low/Medium/High on desktop; Android always
+    returns 0 steps (disabled at every preset, see v44).
+- Quality presets: Low (512 shadow, 1 cascade, 35 m desktop / 30 m Android,
+  first bound 20 m, no bloom, MSAA off, 32 px sky), Medium (1024 shadow, 2
+  cascades desktop / 1 Android, 50 m desktop / 40 m Android, first bound 10 m
+  desktop / 16 m Android, bloom on desktop only, MSAA off, 64 px sky), High
+  (2048 shadow desktop / 1024 Android, 4 cascades desktop / 2 Android, 90 m
+  desktop / 56 m Android, first bound 12 m desktop / 18 m Android, bloom on
+  desktop only, MSAA 4x desktop / off Android, 96 px sky), default Medium.
+  Android shadow filtering is `Hardware2x2` at every preset.
 - Tone mapping is an explicit camera component driven by
   `Lighting::tone_mapping` (ACES by default; Reinhard/Linear/Off cycle from
   the pause menu) with `Lighting::exposure` applied through `ColorGrading`.
   LUT-based curves are avoided because they need an extra cargo feature.
-- Post effects are quality-gated in `apply_lighting`: vignette on Medium/High
-  everywhere, FXAA where MSAA is off (Medium everywhere, High on Android), and
-  SSAO only on High and only where `post_effects_allowed()` (desktop). Bloom
-  and SSAO are skipped together on Android, while vignette and FXAA are cheap
-  full-screen passes that still run there. All use the engine's built-in
-  components/plugins; no new dependencies.
-- Ambient VFX: 36 small emissive cubes drift around the player (warm dust
-  by day, green-yellow motes at night, shown as hidden on Low quality).
+  Android renders LDR without `Hdr`, so the PBR shader applies tone mapping
+  and exposure in-shader (`TONEMAP_IN_SHADER`).
+- Post effects are quality-gated in `apply_lighting`: on desktop, vignette on
+  Medium/High, FXAA where MSAA is off (Medium), and SSAO only on High. On
+  Android `post_effects_allowed()` is false, so bloom and SSAO are skipped at
+  every preset and vignette/FXAA are disabled at every preset as well (v44).
+  All use the engine's built-in components/plugins; no new dependencies.
+- Ambient VFX: small emissive cubes (36 desktop / 14 Android) drift around the
+  player (warm dust by day, green-yellow motes at night, shown as hidden on
+  Low quality).
   They share one mesh/material, and the material's emissive is only written at
   ~15 Hz or when the day/night factors move; the Low hidden state writes
   `Visibility` only when it changes. The sun flare billboard (additive
@@ -159,11 +172,12 @@ Important engineering decisions for `studlume`.
   (`src/lib.rs`): GL on Android (with the highest OpenGL ES 3.x version the
   driver supports) and on Linux PCs, DirectX 12 on Windows PCs, engine
   default elsewhere. The Vulkan path crashes during renderer creation on
-  some mobile GPUs, which is why Android does not use it. On Android, bloom
-  and SSAO are skipped via `post_effects_allowed()` while vignette and FXAA
-  remain; volumetric fog is High-only at 8 steps, and HDR is enabled at
-  runtime when the driver supports half-float targets so tone mapping, color
-  grading, fog and shadows still apply.
+  some mobile GPUs, which is why Android defaults to GLES; the pause menu can
+  still select Vulkan explicitly (restart required). Android renders an LDR
+  sRGB target without an HDR probe or `Hdr` insertion, disables volumetric
+  fog and bloom/SSAO/vignette/FXAA at every preset, and uses `Hardware2x2`
+  shadow filtering at every preset; tone mapping and color grading still
+  apply in the PBR shader.
 
 ## UI, pause and state
 
@@ -186,31 +200,34 @@ Important engineering decisions for `studlume`.
 - HUD is spawned `OnEnter(Playing)` and despawned `OnExit(Playing)` via
   `DespawnOnExit(Playing)`; pause menu is spawned `OnEnter(Paused)` and
   despawned `OnExit(Paused)` via `DespawnOnExit(Paused)`.
-- HUD layout (logical pixels): 46 px top bar (menu button, title, clock chip),
-  chat box top-left below the bar (5-line rolling `ChatLog`), player list
-  top-right ("PLAYERS - 1", "You"), health bar and 4-slot hotbar centered at
-  the bottom (hotbar bottom margin 14 px, slots 56 px with 6 px gaps, width
-  242 px).
+- HUD layout (logical pixels): 46 px top bar area with a left glass capsule
+  (menu button + world title) and a right glass capsule (player count, clock,
+  FPS chip); 3-line chat box top-left below the bar (recent `ChatLog` lines,
+  amber accent edge); bottom-center glass dock with health bar and 4-slot
+  hotbar (hotbar bottom margin 14 px, slots 56 px with 6 px gaps, width
+  242 px, dock padding 10 px, health row 20 px).
 - `text_node()` already bundles `Pickable::IGNORE`; HUD builders must not
   wrap it in another `Pickable::IGNORE` in the same tuple. The v19 device log
   panicked on entering `Playing` because `chat_box()` and `hotbar_slot()` did
   exactly that, producing a bundle with duplicate `Pickable` components. A
   unit test spawns the full HUD bundle and every hotbar slot to guard against
   duplicate components.
-- The pause menu is tabbed (`PLAY`, `WORLDS`, `SETTINGS`) instead of one long
+- The pause menu is tabbed (`Play`, `Worlds`, `Settings`) instead of one long
   column, so it fits a landscape phone: each tab page is a node toggled
   between `Display::Flex` and `Display::None`, and the tab bar reuses
   `ButtonColors` + `ButtonSelected`. Settings splits into lighting and
   controls columns when the window is at least 640 logical px wide.
-- HUD v2 keeps the screen clear: floating rounded pills for the menu/title,
-  player count and clock instead of a full-width bar and a player-list
-  panel; three recent chat lines with a cyan accent edge; and one bottom
-  dock that groups the health bar with the hotbar. The touch layout reserves
-  exactly the HUD top bar height, and the touch-blocking rectangle now covers
-  the whole bottom dock.
-- Buttons get tactile feedback: `style_buttons` scales the node to 0.97 while
-  pressed (the touch JUMP button scales to 0.94), on top of the color states.
-  HUD panels carry a soft `BoxShadow`.
+- HUD v2 keeps the screen clear: floating rounded glass capsules for the
+  menu/title, player count, clock and FPS instead of a full-width bar and a
+  player-list panel; three recent chat lines with an amber accent edge; and
+  one bottom glass dock that groups the health bar with the hotbar. The touch
+  layout reserves exactly the HUD top bar height, and the touch-blocking
+  rectangle covers the whole bottom dock.
+- Buttons get tactile feedback (v44): `style_buttons` scales the node to 1.02
+  on hover, 1.03 when selected and 0.96 while pressed (the touch JUMP button
+  scales to 0.94), and lights a soft amber `Outline` glow on hover/selection
+  on top of the color states. HUD and pause panels carry gradients, warm
+  borders and soft `BoxShadow`s.
 - Hotbar selection: `HotbarSelection` resource; keys 1-4 (top row or numpad)
   or tapping a slot selects it. Selected slot carries `ButtonSelected`.
 - Buttons use the headless `ui_widgets::Button` + `ActivateOnPress`,
@@ -237,11 +254,13 @@ Important engineering decisions for `studlume`.
 - Templates live in `src/templates/` (`mod.rs` for the registry, shared assets
   and switching systems; one file per world: `baseplate.rs`, `flat_terrain.rs`,
   `obby.rs`).
-- `TemplateId { Baseplate, FlatTerrain, Obby }` is the built-in world list.
-  `TemplateDefinition { id, name, description, spawn }` gives menu metadata and
-  spawn position; `TemplateRegistry` lists them in display order and is the
-  single source of truth for names and spawns. Every template spawns at the
-  origin (`stand_on_surface(Vec3::ZERO)`).
+- `TemplateId { Baseplate, Forest, Obby }` is the built-in world list (the
+  former Flat Terrain variant/file module was renamed Forest in v43; the file
+  stays `flat_terrain.rs`). `TemplateDefinition { id, name, description,
+  spawn }` gives menu metadata and spawn position; `TemplateRegistry` lists
+  them in display order and is the single source of truth for names and
+  spawns. Every template spawns at the origin
+  (`stand_on_surface(Vec3::ZERO)`).
 - `CurrentTemplate(TemplateId)` (default Baseplate) is the loaded world.
   `LoadTemplate(TemplateId)` message requests a switch. At `Startup` the
   initial template from `CurrentTemplate` is spawned; afterwards
@@ -250,23 +269,28 @@ Important engineering decisions for `studlume`.
   updates `CurrentTemplate`, `RespawnPoint` and `ObbyProgress`, sends
   `RespawnPlayer` and `SnapCamera`, and pushes `"Loaded world: {name}"` to chat.
 - `TemplateAssets` is built once via `FromWorld` and shared across switches:
-  grid texture, floor meshes/materials, tree/rock meshes/materials, flag pole
-  and banner meshes, one flag material per checkpoint and one pad mesh/material
-  per obby pad. Nothing is reallocated when switching worlds; flag materials
-  are reset to the unreached color whenever the Obby loads.
+  floor meshes/materials, grass and baseplate textures, Quaternius tree/rock
+  glTF scenes, FreeStylized barrel/bench glTF scenes, flag pole and banner
+  meshes, one flag material per checkpoint and one pad mesh/material per obby
+  pad. Nothing is reallocated when switching worlds; flag materials are reset
+  to the unreached color whenever the Obby loads.
 - Every world root (floor, pads, each tree, each rock) is a top-level physics
   entity carrying `TemplateEntity`; no physics bodies are nested under an
   empty parent. Visual-only parts (tree canopies, checkpoint flag poles/banners)
   are children without colliders. The physics library scales root colliders by
   `Transform.scale`, so props use a uniformly scaled root.
-- **Baseplate**: 512 x 20 x 512 studs, top at `y = 0`, gray grid material
-  (`srgb(0.42, 0.44, 0.48)`), static cuboid collider.
-- **Flat Terrain**: 512 x 4 x 512 studs green grid floor, top at `y = 0`,
-  26 cube trees and 12 rocks placed by a fixed-seed LCG (`flat_terrain_props`)
-  inside +-228 studs, outside a 26-stud spawn-clear radius and at least 10 studs
-  apart. Trees: 1 x 4 x 1 stud trunk collider with three non-colliding canopy
-  boxes; rocks: rotated 2.2 x 1.5 x 1.8 stud cuboid collider sunk slightly into
-  the floor. Scales: trees 0.85..1.3, rocks 0.65..1.35.
+- **Baseplate**: 512 x 20 x 512 studs, top at `y = 0`, static cuboid collider,
+  checker `assets/textures/baseplate.png` material (v40).
+- **Forest** (module `flat_terrain.rs`, renamed from Flat Terrain in v43):
+  512 x 4 x 512 stud grassy floor (grass PBR textures), top at `y = 0`. 40
+  trees and 14 rocks are placed by a fixed-seed LCG (`flat_terrain_props`)
+  inside +-228 studs, outside a 26-stud spawn-clear radius and at least 10
+  studs apart, plus 3 barrels and 2 benches from a deterministic decor pass.
+  Trees are Quaternius CC0 glTF scenes (`BirchTree_1/2`, `PineTree_1`) at
+  scale 0.45..0.70 with a trunk-only `0.16 x 1.0 x 0.16` half-extent collider;
+  rocks (`Rock_1/2`) at 0.50..0.90 with a `0.25 x 0.3 x 0.25` collider.
+  Props are `WorldAssetRoot` scenes with scaled physics roots and visual
+  children.
 - **Obby**: 10 floating pads along `-Z` (`OBBY_PADS`): start, six stepping
   pads, Checkpoint 1, Checkpoint 2 and the Finish. Consecutive gaps are at most
   3.5 studs and rises at most 2 studs with overlapping X footprints, well
@@ -291,12 +315,12 @@ Important engineering decisions for `studlume`.
   `respawn_player`) consumes it, resets yaw to 0, pitch/distance to defaults and
   places the camera relative to the player's new position immediately, so a
   template switch does not leave the orbit camera sliding across the map.
-- Pause menu has a `WORLDS` row with one equal-width button per registry entry
+- Pause menu has a **Worlds** tab with one card per registry entry
   (`PauseAction::LoadTemplate(TemplateId)` sends `LoadTemplate` and resumes
-  play); the current world is highlighted via `ButtonSelected`. The menu is
-  two-column (actions/hint left, worlds/lighting right, max width 640 px) when
-  window width is at least 640 logical pixels, otherwise a single column (max
-  width 380 px). The HUD top bar mirrors the current template name.
+  play); the current world is highlighted via `ButtonSelected`. The panel is
+  tabbed (Play / Worlds / Settings), max width 700 px with two-column Settings
+  at >=640 px logical window width, otherwise 410 px stacked; compact rows
+  under 400 px height. The HUD top bar mirrors the current template name.
 
 ## Android
 
@@ -305,19 +329,19 @@ Important engineering decisions for `studlume`.
   Android by default; the lighting quality preset can override render
   settings.
 - Rendering uses `rustls`/wgpu defaults from the engine; no system TLS dependency.
-- Packaging uses a thin Gradle project in
-  `android/` (Gradle 8.13, AGP 8.13.2, compileSdk 36, minSdk 28, targetSdk 36,
-  arm64-v8a only). `MainActivity` (a `GameActivity` subclass) is reached
-  from `LauncherActivity`, which records launch attempts, auto-forwards
-  into the native boot splash/loading/3D world, and — after two launches
-  that never reach gameplay (the native side writes an alive marker on
-  entering `Playing`, and a panic hook appends panics with backtraces to
-  `rust-crash.log` in the app-specific external dir) — stops forwarding
-  and shows those logs on screen instead of crashing away silently. The
-  game activity needs API 31+ at runtime, so API 28-30 devices cannot
-  enter the game. The application id is `dev.itsthazg.studlume` and the
-  native library name is `studlume`, matching the cdylib target and the
-  `android.app.lib_name` manifest entry.
+- Packaging uses a thin Gradle project in `android/` (Gradle 8.13, AGP
+  8.13.2, compileSdk 36, minSdk 31, targetSdk 36, arm64-v8a only).
+  `MainActivity` (a `GameActivity` subclass) is reached from
+  `LauncherActivity`, which records launch attempts, auto-forwards into the
+  native boot splash/loading/3D world, and — after two launches that never
+  reach gameplay (the native side writes an alive marker on entering
+  `Playing`, and a panic hook appends panics with backtraces to
+  `rust-crash.log` in the app-specific external dir) — stops forwarding and
+  shows those logs on screen instead of crashing away silently. Since v44 the
+  app (including the entry screen) requires Android 12 / API 31 or newer,
+  matching Bevy 0.20.1 `GameActivity`'s runtime floor. The application id is
+  `dev.itsthazg.studlume` and the native library name is `studlume`, matching
+  the cdylib target and the `android.app.lib_name` manifest entry.
 - `MainActivity` uses `launchMode="singleTask"` so reopening the app while
   the game is already running delivers `onNewIntent` to the existing
   Activity instead of creating a second Activity and a second engine event
@@ -382,8 +406,8 @@ Important engineering decisions for `studlume`.
   with `SA_SIGINFO`/`SA_ONSTACK` and install once, so the system tombstone
   and Java runtime still receive the signal.
 - Sky quality: the procedural cubemap is generated at 32/64/96 px per face
-  (Low/Medium/High) on desktop and 32/64/64 px on Android (High caps at 64 px
-  because regenerating the sky on the CPU is costlier on phones), quantized
+  (Low/Medium/High) on every platform (v34; Android refresh intervals are
+  1.5/1.2/0.8 s), quantized
   with a 4x4 Bayer dither so the smooth gradient does not band, and the palette carries a sun-side horizon haze plus a pink
   anti-solar twilight belt. Drifting FBM clouds projected onto a cloud plane
   (sun-lit edges, shadowed cores, plus thin cirrus streaks) add depth (white by day, warm at twilight, dim blue at night) and the star
@@ -403,18 +427,16 @@ Important engineering decisions for `studlume`.
   explicitly disjoint (`Without<PlayerShadow>` / `Without<Player>`) because
   both access `Transform`; a unit test initializes the system to catch a
   regression (the v25 build panicked with B0001 at the first update).
-- Android GLES starts on the LDR swapchain, but `AndroidGlesPlugin` probes
-  the adapter for a half-float render target during render startup and
-  switches the main camera to `Hdr` when supported, which enables the engine
-  tonemapping/color-grading pass (the PBR shader applies `view.exposure`
-  itself either way, and bloom stays off on Android regardless). Directional
-  real-time shadow maps are enabled on Android too (they also feed volumetric
-  light shafts); the camera's `VolumetricFog` and the sun's `VolumetricLight`
-  are inserted/removed by `apply_lighting` only while the preset enables the
-  pass and the sun lights the fog (so Android runs it on High only, and at
-  night/low brightness the pass is removed entirely). The shader patch below
-  makes the fog pipeline compile on GLES. SSAO stays off on Android with the
-  other gated heavy post pass.
+- Android always renders an LDR (8-bit sRGB) swapchain and never inserts
+  `Hdr` (v44 removed the earlier runtime HDR probe/insertion): the PBR
+  shader's `TONEMAP_IN_SHADER` path applies tone mapping, exposure and color
+  grading in the lit fragment shader, avoiding a half-float full-resolution
+  target and extra full-screen pass. Directional real-time shadow maps run on
+  Android with `Hardware2x2` filtering at every preset. Volumetric fog is
+  disabled at every Android preset (v44), so the camera `VolumetricFog` and
+  sun `VolumetricLight` are never inserted there; the GLES volumetric-fog
+  shader patch below remains harmless/dormant. Bloom, SSAO, vignette and FXAA
+  stay off on Android.
 - Android requests `max_storage_buffers_per_shader_stage = 0` through
   `WgpuSettings::constrained_limits` (other limits stay at their defaults,
   clamped by `or_worse_values_from`). The v15 device log showed the real
@@ -482,7 +504,9 @@ Important engineering decisions for `studlume`.
     full-screen raymarch and halves fog bandwidth on Mali). The directional
     raymarch keeps `step_count`.
   Unit tests cover the replacement, anchor uniqueness, idempotence and a
-  synthetic shader source; desktop keeps the original engine shader.
+  synthetic shader source; desktop keeps the original engine shader. Since
+  v44 Android never records the volumetric pass at any preset, so this patch
+  is dormant in normal play.
 - Android GLES shadow-map binding placeholders (v19 device log): Bevy's mesh
   view bind group declares the point shadow texture as a cube array and the
   directional shadow texture as a 2D array, while the engine's fallback
@@ -497,7 +521,8 @@ Important engineering decisions for `studlume`.
   at night). When the sun casts shadows (daytime) the real shadow maps stay
   bound; desktop keeps the engine's real shadow textures.
 - v30 lighting/performance pass (reported v29 regression: scene too dark and
-  app still laggy):
+  app still laggy; Android volumetric-fog behavior in this entry is superseded
+  by v44, which disables the pass at every Android preset):
   - Root cause of the darkness was v29's volumetric `FogVolume` extinction
     (`~0.00912 /m` at noon) darkening the whole background while its
     in-scattering was too weak to compensate. v30 retunes the volume
@@ -531,7 +556,9 @@ Important engineering decisions for `studlume`.
     because the only available device log is from v28.
 - v31 shadow/lighting/performance pass (v30 device report: shadows break
   when the camera view angle moves, lighting still looks bad/wrong, and the
-  lag improved only slightly):
+  lag improved only slightly; Android shadow-filter/cascade details here are
+  superseded by v44 — `Hardware2x2` at every preset, High 1024 px / 2
+  cascades / 56 m):
   - The player's blob shadow and the sun's real shadow map were both drawn
     in daylight. The blob is view-independent (always directly under the
     feet) while the real cast shadow points away from the sun, so the pair
@@ -597,7 +624,9 @@ Important engineering decisions for `studlume`.
   tests cover default-source detection and the rewrite. Release metadata
   bumps `versionCode` to 33 (`versionName 0.1.0`).
 - v34 device-feedback pass (font weight, blurry High sky/shadows, dark
-  image, invisible volumetric light):
+  image, invisible volumetric light; Android volumetric fog and High Gaussian
+  shadow filtering below are superseded by v44, which disables volumetric fog
+  and uses `Hardware2x2` at every Android preset):
   - The default UI face is now Baloo2-**Medium** instead of Regular:
     Regular thins out at small HUD sizes on device; Medium stays legible.
     Assignment still goes through explicit handles (`AppFonts.medium`).
@@ -655,7 +684,8 @@ Important engineering decisions for `studlume`.
   Vulkan too (harmless there, and they keep one code path). Release
   metadata bumps `versionCode` to 38 (`versionName 0.1.0`).
 - v39 full UI/UX pass (device report: the Settings section could not be
-  found): the Settings page overflowed the pause panel on short landscape
+  found; the v44 redesign keeps this layout/compact-row/motion behavior and
+  supersedes the palette/radius look): the Settings page overflowed the pause panel on short landscape
   screens and its tail (including Graphics API) was clipped away. The
   pause menu is redesigned around chunky rounded tokens (24 px panel,
   12-14 px buttons, >=42 px touch targets in normal mode, 38 px compact
@@ -721,8 +751,58 @@ Important engineering decisions for `studlume`.
     from real frame time with exponential smoothing at 4 Hz so the text
     entity is only touched when the rounded value changes.
   - Release metadata bumps `versionCode` to 43 (`versionName 0.1.0`).
+- v44 audit pass (P0 SDK/signing/licensing, P1 docs/CI, P2 security/design,
+  P3 Android lighting performance and UI redesign):
+  - **Android minSdk 31** (was 28) to match Bevy 0.20.1 `GameActivity`'s API 31
+    runtime floor; `targetSdk`/`compileSdk` stay 36, `versionCode` is 44 and
+    `versionName` `0.1.0`. CI `cargo ndk` now uses `-P 31`, and GitHub Actions
+    are updated (`checkout@v7`, `setup-java@v6`, `upload-artifact@v7`,
+    `download-artifact@v8`, `cache@v6`, `setup-android@v4`,
+    `Swatinem/rust-cache@v2.9.3`, `dtolnay/rust-toolchain@v1` with
+    `toolchain: stable`).
+  - **Release signing**: a dedicated release keystore (PKCS12, RSA 4096, alias
+    `studlume`, CN/OU/O=StudLume, C=US, 10000 days, SHA-256 fingerprint
+    `BF:B9:32:B4:32:AC:CE:FD:E6:7D:42:0A:04:54:72:95:78:B7:76:57:E1:9E:39:8D:BC:69:5E:AA:17:D8:81:B1`)
+    was generated outside the repository and its four values are registered as
+    GitHub Actions secrets, so release builds are signed with it; the
+    debug-key fallback remains only for builds without the secrets.
+  - **Licenses**: added `LICENSE-MIT`, `LICENSE-APACHE` (matching Cargo.toml
+    `license = "MIT OR Apache-2.0"`) and `assets/fonts/OFL.txt` for Baloo 2.
+    Added `docs/ASSETS.md` inventorying every bundled asset's source, license
+    and processing; added root `SECURITY.md` (supported version, private
+    reporting, scope, offline/no-permission posture).
+  - **Lighting performance (Android)**: the v43 device report still had Low
+    below 40 FPS, Medium below 30 FPS and High below 20 FPS. Android now
+    renders LDR only (removed the runtime HDR probe and `Hdr` insertion from
+    `src/android_gles.rs`; PBR in-shader tone mapping/color grading remain),
+    disables volumetric fog at every preset (0 steps; camera `VolumetricFog`
+    and sun `VolumetricLight` are never inserted), caps shadow maps at
+    512/1024/1024 px with 1/1/2 cascades over 30/40/56 m (first bounds
+    20/16/18 m), and uses `Hardware2x2` shadow filtering at every preset.
+    Bloom, SSAO, vignette and FXAA stay off on Android at every preset;
+    ambient particles drop to 14 on Android (36 desktop). Desktop budgets are
+    unchanged (512/1024/2048 px, 1/2/4 cascades, 35/50/90 m, Gaussian filter,
+    8/16/28 volumetric steps). This supersedes earlier Android HDR insertion,
+    Android volumetric-fog/High-Gaussian-filter statements (v30/v31/v34) and
+    stale early-lighting numbers above.
+  - **UI redesign**: shared deep-navy glass + warm amber palette in
+    `src/ui/mod.rs` (linear-gradient glass surfaces, amber-gradient brand
+    accents, warm-tinted borders, soft `BoxShadow`s, amber `Outline` focus
+    glow, tactile hover/select/press scales 1.02/1.03/0.96), restyled HUD
+    top-bar capsules, chat box, bottom dock/hotbar, touch joystick/JUMP
+    overlay and pause panel/tabs/cards. All v39 layout constants, compact
+    short-landscape Settings rows, controls, observers and
+    duplicate-component-free bundle tests are preserved. This supersedes the
+    v39 palette/radius look while keeping its layout and motion behavior.
+  - **P2 design only**: `docs/MULTIPLAYER_EDITOR.md` documents a
+    host-authoritative multiplayer and world-editor architecture. No network
+    or editor code is implemented; the app remains offline with no Android
+    permissions.
+  - **Still pending**: launcher icon replacement needs the user-supplied
+    icon (`/sdcard/project/icon.png` was not present); device FPS and visual
+    verification of v44 still need a fresh device log/screenshot/FPS.
 - CI (`.github/workflows/android.yml`) builds the cdylib with
-  `cargo ndk -t arm64-v8a -P 28 ... build --release --lib` against NDK
+  `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
   publishes a GitHub Release with the APK attached as
   `StudLume-<versionName>-arm64-v8a.apk`. Pushing `main` publishes
@@ -734,7 +814,7 @@ Important engineering decisions for `studlume`.
   configured, and the signing inputs are read from environment variables in
   `android/app/build.gradle`. No keystore is committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 43`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 44`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.

@@ -10,6 +10,12 @@
 //! columns so it fits short landscape screens; on narrow (portrait) windows it
 //! stacks into one column. The menu root carries
 //! `DespawnOnExit(AppState::Paused)` so it disappears when play resumes.
+//!
+//! Visual design: a dark backdrop with a centred glass panel (deep-navy to
+//! slate gradient, warm border, deep shadow), an amber brand mark, pill
+//! badges, a segmented tab strip, card-based pages (action list with a
+//! primary amber Resume, world cards with descriptions, grouped settings
+//! cards) and the same hover/selected outline glow as the HUD.
 
 use bevy::{
     picking::{Pickable, hover::Hovered},
@@ -28,7 +34,11 @@ use crate::{
     templates::{CurrentTemplate, TemplateDefinition, TemplateId, TemplateRegistry},
 };
 
-use super::{ButtonColors, ButtonSelected, COLOR_TEXT, COLOR_TEXT_DIM, PauseAction, text_node};
+use super::{
+    ButtonColors, ButtonSelected, COLOR_ACCENT, COLOR_ACCENT_BRIGHT, COLOR_BORDER_SUBTLE,
+    COLOR_TEXT, COLOR_TEXT_DIM, COLOR_TEXT_MUTED, PauseAction, amber_gradient, linear_gradient,
+    surface_shadow, text_node, text_shadow,
+};
 
 /// Minimum logical window width for the two-column pause layout.
 pub const PAUSE_TWO_COLUMN_MIN_WIDTH: f32 = 640.0;
@@ -72,63 +82,65 @@ pub enum PauseValueLabel {
     InvertY,
 }
 
-const COLOR_MENU_PANEL: Color = Color::srgba(0.08, 0.10, 0.15, 0.97);
-const COLOR_MENU_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
-const COLOR_SECTION_TITLE: Color = Color::srgba(0.86, 0.89, 0.96, 0.55);
-const COLOR_HINT: Color = Color::srgba(0.86, 0.89, 0.96, 0.5);
-/// Brand accent (warm orange against the slate panel): primary actions,
-/// selected tab, and setting values.
-const COLOR_ACCENT: Color = Color::srgb(0.98, 0.50, 0.14);
+/// Dark navy used for text and glyphs drawn on the bright amber primary
+/// button.
+const COLOR_ON_AMBER: Color = Color::srgb(0.06, 0.085, 0.14);
+const COLOR_MENU_BORDER: Color = Color::srgba(1.0, 0.90, 0.76, 0.24);
+const COLOR_CARD_BORDER: Color = Color::srgba(1.0, 0.92, 0.80, 0.10);
+const COLOR_SECTION_TITLE: Color = Color::srgba(1.0, 0.82, 0.55, 0.92);
+const COLOR_HINT: Color = COLOR_TEXT_MUTED;
+/// Text colour on bright/selected tabs and primary actions.
+const COLOR_TAB_SELECTED_TEXT: Color = Color::srgb(1.0, 0.95, 0.86);
 
 const PRIMARY_BUTTON: ButtonColors = ButtonColors::simple(
-    Color::srgb(0.92, 0.42, 0.08),
-    Color::srgb(1.0, 0.52, 0.14),
-    Color::srgb(0.78, 0.34, 0.06),
-    Color::srgba(1.0, 1.0, 1.0, 0.20),
-    Color::srgba(1.0, 1.0, 1.0, 0.38),
-    Color::srgba(1.0, 1.0, 1.0, 0.26),
+    Color::srgb(0.98, 0.63, 0.24),
+    Color::srgb(1.0, 0.73, 0.36),
+    Color::srgb(0.84, 0.47, 0.14),
+    Color::srgb(0.95, 0.62, 0.30),
+    Color::srgb(1.0, 0.86, 0.62),
+    Color::srgb(0.68, 0.34, 0.08),
 );
 
 const SECONDARY_BUTTON: ButtonColors = ButtonColors::simple(
-    Color::srgba(1.0, 1.0, 1.0, 0.08),
-    Color::srgba(1.0, 1.0, 1.0, 0.17),
-    Color::srgba(1.0, 1.0, 1.0, 0.25),
-    Color::srgba(1.0, 1.0, 1.0, 0.10),
-    Color::srgba(1.0, 1.0, 1.0, 0.26),
-    Color::srgba(1.0, 1.0, 1.0, 0.34),
+    Color::srgba(0.13, 0.17, 0.27, 0.82),
+    Color::srgba(0.19, 0.24, 0.36, 0.90),
+    Color::srgba(0.10, 0.13, 0.21, 0.92),
+    Color::srgba(1.0, 0.92, 0.80, 0.14),
+    Color::srgba(1.0, 0.86, 0.64, 0.38),
+    COLOR_ACCENT,
 );
 
 const TAB_BUTTON: ButtonColors = ButtonColors::selectable(
-    Color::srgba(1.0, 1.0, 1.0, 0.06),
-    Color::srgba(1.0, 1.0, 1.0, 0.14),
-    Color::srgba(1.0, 1.0, 1.0, 0.2),
-    Color::srgb(0.92, 0.42, 0.08),
-    Color::srgba(1.0, 1.0, 1.0, 0.08),
-    Color::srgba(1.0, 1.0, 1.0, 0.22),
-    Color::srgba(1.0, 1.0, 1.0, 0.3),
-    Color::srgb(1.0, 0.72, 0.45),
+    Color::srgba(1.0, 1.0, 1.0, 0.03),
+    Color::srgba(1.0, 0.75, 0.42, 0.14),
+    Color::srgba(1.0, 0.75, 0.42, 0.22),
+    Color::srgb(0.58, 0.32, 0.08),
+    Color::srgba(1.0, 0.92, 0.80, 0.04),
+    Color::srgba(1.0, 0.80, 0.52, 0.34),
+    Color::srgba(1.0, 0.82, 0.56, 0.60),
+    COLOR_ACCENT_BRIGHT,
 );
 
 const DANGER_BUTTON: ButtonColors = ButtonColors::simple(
-    Color::srgb(0.58, 0.17, 0.19),
-    Color::srgb(0.74, 0.23, 0.25),
-    Color::srgb(0.46, 0.12, 0.14),
-    Color::srgba(1.0, 1.0, 1.0, 0.12),
-    Color::srgba(1.0, 1.0, 1.0, 0.30),
-    Color::srgba(1.0, 1.0, 1.0, 0.18),
+    Color::srgb(0.42, 0.12, 0.13),
+    Color::srgb(0.56, 0.17, 0.18),
+    Color::srgb(0.32, 0.08, 0.09),
+    Color::srgba(1.0, 0.75, 0.70, 0.16),
+    Color::srgba(1.0, 0.70, 0.65, 0.42),
+    Color::srgba(1.0, 0.70, 0.65, 0.60),
 );
 
-/// World buttons: secondary look, with a blue "selected" state for the
-/// template that is currently loaded.
+/// World cards: secondary slate glass, with a warm amber "selected" state for
+/// the template that is currently loaded.
 const WORLD_BUTTON: ButtonColors = ButtonColors::selectable(
-    Color::srgba(1.0, 1.0, 1.0, 0.08),
-    Color::srgba(1.0, 1.0, 1.0, 0.17),
-    Color::srgba(1.0, 1.0, 1.0, 0.25),
-    Color::srgba(0.16, 0.42, 0.82, 0.92),
-    Color::srgba(1.0, 1.0, 1.0, 0.10),
-    Color::srgba(1.0, 1.0, 1.0, 0.26),
-    Color::srgba(1.0, 1.0, 1.0, 0.34),
-    Color::srgb(0.48, 0.72, 1.0),
+    Color::srgba(0.10, 0.135, 0.215, 0.78),
+    Color::srgba(0.16, 0.21, 0.32, 0.90),
+    Color::srgba(0.08, 0.11, 0.18, 0.94),
+    Color::srgba(0.36, 0.23, 0.10, 0.92),
+    Color::srgba(1.0, 0.92, 0.80, 0.12),
+    Color::srgba(1.0, 0.86, 0.64, 0.34),
+    COLOR_ACCENT_BRIGHT,
+    COLOR_ACCENT,
 );
 
 struct PauseValues {
@@ -183,8 +195,8 @@ pub fn spawn_pause_menu(
         .single()
         .map(|window| window.height())
         .unwrap_or(720.0);
-    // Short landscape screens get slightly shorter setting rows so the
-    // whole Settings page fits the panel instead of clipping its tail.
+    // Short landscape screens get slightly shorter setting rows and cards so
+    // the whole Settings page fits the panel instead of clipping its tail.
     let compact = window_height < 400.0;
     let two_columns = pause_menu_two_columns(window_width);
     let values = PauseValues::read(&lighting, &camera_settings, &graphics_api);
@@ -204,7 +216,11 @@ pub fn spawn_pause_menu(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.62)),
+            linear_gradient(
+                LinearGradient::TO_BOTTOM,
+                Color::srgba(0.02, 0.035, 0.07, 0.74),
+                Color::srgba(0.008, 0.012, 0.025, 0.88),
+            ),
         ))
         .with_children(|root| {
             root.spawn((
@@ -212,26 +228,30 @@ pub fn spawn_pause_menu(
                 PausePanel,
                 Pickable::IGNORE,
                 BoxShadow::new(
-                    Color::srgba(0.0, 0.0, 0.0, 0.6),
+                    Color::srgba(0.0, 0.0, 0.0, 0.62),
                     px(0),
-                    px(14),
+                    px(18),
                     px(0),
-                    px(36),
+                    px(44),
                 ),
                 Node {
-                    width: percent(if two_columns { 92.0 } else { 88.0 }),
-                    max_width: px(if two_columns { 680.0 } else { 400.0 }),
+                    width: percent(if two_columns { 94.0 } else { 90.0 }),
+                    max_width: px(if two_columns { 700.0 } else { 410.0 }),
                     max_height: percent(96.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
                     row_gap: px(6),
-                    padding: UiRect::all(px(14)),
+                    padding: UiRect::all(px(12)),
                     border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(24)),
+                    border_radius: BorderRadius::all(px(26)),
                     overflow: Overflow::clip(),
                     ..default()
                 },
-                BackgroundColor(COLOR_MENU_PANEL),
+                linear_gradient(
+                    LinearGradient::TO_BOTTOM,
+                    Color::srgba(0.105, 0.14, 0.22, 0.97),
+                    Color::srgba(0.035, 0.05, 0.085, 0.98),
+                ),
                 BorderColor::all(COLOR_MENU_BORDER),
             ))
             .with_children(|panel| {
@@ -242,11 +262,17 @@ pub fn spawn_pause_menu(
                         Pickable::IGNORE,
                         Node {
                             width: percent(100),
-                            height: px(42),
+                            height: px(46),
+                            padding: UiRect::all(px(4)),
                             flex_direction: FlexDirection::Row,
-                            column_gap: px(6),
+                            align_items: AlignItems::Center,
+                            column_gap: px(4),
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(14)),
                             ..default()
                         },
+                        BackgroundColor(Color::srgba(0.03, 0.045, 0.08, 0.66)),
+                        BorderColor::all(COLOR_BORDER_SUBTLE),
                     ))
                     .with_children(|bar| {
                         spawn_tab_button(bar, PauseTab::Actions, "Play", active);
@@ -267,7 +293,7 @@ pub fn spawn_pause_menu(
                         content
                             .spawn(tab_page(PauseTab::Actions, active, FlexDirection::Column))
                             .with_children(|page| {
-                                spawn_actions(page);
+                                spawn_actions(page, compact);
                                 page.spawn(controls_hint());
                             });
                         content
@@ -315,6 +341,17 @@ fn spawn_tab_button(
     active: PauseTab,
 ) {
     let colors = TAB_BUTTON;
+    let selected = tab == active;
+    let background = if selected {
+        colors.selected.unwrap_or(colors.normal)
+    } else {
+        colors.normal
+    };
+    let border = if selected {
+        colors.border_selected.unwrap_or(colors.border_normal)
+    } else {
+        colors.border_normal
+    };
     let mut button = bar.spawn((
         Name::new(format!("Pause Tab - {label}")),
         Button,
@@ -325,18 +362,27 @@ fn spawn_tab_button(
         Node {
             flex_grow: 1.0,
             flex_basis: px(0),
-            height: px(42),
+            height: px(36),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(12)),
+            border_radius: BorderRadius::all(px(11)),
             ..default()
         },
-        BackgroundColor(colors.normal),
-        BorderColor::all(colors.border_normal),
-        children![(text_node(label, 13.0, COLOR_TEXT))],
+        BackgroundColor(background),
+        BorderColor::all(border),
+        Outline::new(px(2), px(0), Color::NONE),
+        children![text_node(
+            label,
+            13.0,
+            if selected {
+                COLOR_TAB_SELECTED_TEXT
+            } else {
+                COLOR_TEXT
+            }
+        )],
     ));
-    if tab == active {
+    if selected {
         button.insert(ButtonSelected);
     }
 }
@@ -354,7 +400,7 @@ fn tab_page(tab: PauseTab, active: PauseTab, direction: FlexDirection) -> impl B
                 Display::None
             },
             flex_direction: direction,
-            column_gap: px(14),
+            column_gap: px(10),
             row_gap: px(8),
             ..default()
         },
@@ -477,14 +523,63 @@ fn column_node() -> Node {
 }
 
 fn pause_footer() -> impl Bundle {
+    let hint = if cfg!(target_os = "android") {
+        "Tap Resume to continue"
+    } else {
+        "Esc or Resume to continue"
+    };
     (
         Pickable::IGNORE,
         Node {
             width: percent(100),
+            align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
+            column_gap: px(6),
             ..default()
         },
-        children![(text_node("Esc or Resume to continue", 10.0, COLOR_HINT))],
+        children![
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: px(5),
+                    height: px(5),
+                    border_radius: BorderRadius::all(px(1)),
+                    ..default()
+                },
+                UiTransform::from_rotation(Rot2::degrees(45.0)),
+                BackgroundColor(COLOR_ACCENT),
+            ),
+            text_node(hint, 10.0, COLOR_HINT),
+        ],
+    )
+}
+
+fn brand_mark(size: f32) -> impl Bundle {
+    let inner = size * 0.36;
+    (
+        Pickable::IGNORE,
+        Node {
+            width: px(size),
+            height: px(size),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(size * 0.32)),
+            ..default()
+        },
+        amber_gradient(),
+        BorderColor::all(Color::srgba(1.0, 0.93, 0.80, 0.55)),
+        children![(
+            Pickable::IGNORE,
+            Node {
+                width: px(inner),
+                height: px(inner),
+                border_radius: BorderRadius::all(px(3)),
+                ..default()
+            },
+            UiTransform::from_rotation(Rot2::degrees(45.0)),
+            BackgroundColor(COLOR_ON_AMBER),
+        )],
     )
 }
 
@@ -494,53 +589,108 @@ fn menu_header() -> impl Bundle {
         Node {
             width: percent(100),
             flex_direction: FlexDirection::Row,
-            align_items: AlignItems::FlexStart,
+            align_items: AlignItems::Center,
             justify_content: JustifyContent::SpaceBetween,
-            margin: UiRect::bottom(px(4)),
+            column_gap: px(8),
+            margin: UiRect::bottom(px(2)),
             ..default()
         },
         children![
             (
+                Pickable::IGNORE,
                 Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(2),
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(10),
                     ..default()
                 },
-                children![(
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: px(8),
-                        ..default()
-                    },
-                    children![
-                        (
-                            Node {
-                                width: px(10),
-                                height: px(10),
-                                border_radius: BorderRadius::MAX,
-                                ..default()
-                            },
-                            BackgroundColor(COLOR_ACCENT),
-                        ),
-                        text_node("StudLume", 22.0, COLOR_TEXT),
-                        text_node("Paused", 12.0, COLOR_TEXT_DIM),
-                    ],
-                ),],
+                children![
+                    brand_mark(30.0),
+                    (
+                        Pickable::IGNORE,
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: px(1),
+                            ..default()
+                        },
+                        children![
+                            (
+                                Pickable::IGNORE,
+                                Node {
+                                    flex_direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    column_gap: px(8),
+                                    ..default()
+                                },
+                                children![
+                                    (text_node("StudLume", 21.0, COLOR_TEXT), text_shadow(),),
+                                    (
+                                        Pickable::IGNORE,
+                                        Node {
+                                            padding: UiRect::axes(px(7), px(2)),
+                                            border: UiRect::all(px(1)),
+                                            border_radius: BorderRadius::MAX,
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(1.0, 0.63, 0.24, 0.14)),
+                                        BorderColor::all(Color::srgba(1.0, 0.70, 0.34, 0.34)),
+                                        children![text_node("PAUSED", 8.5, COLOR_ACCENT_BRIGHT)],
+                                    ),
+                                ],
+                            ),
+                            text_node(
+                                "World paused. Pick up where you left off.",
+                                10.0,
+                                COLOR_TEXT_MUTED,
+                            ),
+                        ],
+                    ),
+                ],
             ),
-            text_node(concat!("v", env!("CARGO_PKG_VERSION")), 10.0, COLOR_HINT),
+            (
+                Pickable::IGNORE,
+                Node {
+                    padding: UiRect::axes(px(8), px(3)),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(1.0, 0.92, 0.80, 0.05)),
+                BorderColor::all(COLOR_BORDER_SUBTLE),
+                children![text_node(
+                    concat!("v", env!("CARGO_PKG_VERSION")),
+                    9.5,
+                    COLOR_TEXT_MUTED
+                )],
+            ),
         ],
     )
 }
 
-fn spawn_actions(parent: &mut ChildSpawnerCommands) {
-    parent.spawn(action_button("Resume", PauseAction::Resume, PRIMARY_BUTTON));
+fn spawn_actions(parent: &mut ChildSpawnerCommands, compact: bool) {
+    let row_height = if compact { 42.0 } else { 50.0 };
+    let mut resume = parent.spawn(action_button(
+        "Resume",
+        PauseAction::Resume,
+        PRIMARY_BUTTON,
+        row_height,
+        true,
+    ));
+    resume.insert(surface_shadow(0.30, 4.0, 12.0));
     parent.spawn(action_button(
         "Reset Character",
         PauseAction::ResetCharacter,
         SECONDARY_BUTTON,
+        row_height,
+        false,
     ));
-    parent.spawn(action_button("Leave", PauseAction::Leave, DANGER_BUTTON));
+    parent.spawn(action_button(
+        "Leave",
+        PauseAction::Leave,
+        DANGER_BUTTON,
+        row_height,
+        false,
+    ));
 }
 
 fn spawn_world_picker(
@@ -553,14 +703,14 @@ fn spawn_world_picker(
             Pickable::IGNORE,
             Node {
                 width: percent(100),
-                flex_direction: FlexDirection::Row,
-                column_gap: px(6),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(6),
                 ..default()
             },
         ))
-        .with_children(|row| {
+        .with_children(|list| {
             for definition in registry.definitions() {
-                spawn_world_button(row, definition, definition.id == current);
+                spawn_world_button(list, definition, definition.id == current);
             }
         });
 }
@@ -581,6 +731,11 @@ fn spawn_world_button(
     } else {
         colors.border_normal
     };
+    let marker = if selected {
+        COLOR_ACCENT
+    } else {
+        Color::srgba(0.72, 0.77, 0.86, 0.42)
+    };
 
     let mut button = row.spawn((
         Name::new(format!("World Button - {}", definition.name)),
@@ -590,104 +745,71 @@ fn spawn_world_button(
         PauseAction::LoadTemplate(definition.id),
         colors,
         Node {
-            flex_grow: 1.0,
-            flex_basis: px(0),
-            min_width: px(0),
-            height: px(44),
-            align_items: AlignItems::Center,
+            width: percent(100),
+            min_height: px(48),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexStart,
             justify_content: JustifyContent::Center,
-            padding: UiRect::horizontal(px(4)),
+            padding: UiRect::axes(px(12), px(6)),
+            row_gap: px(1),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(12)),
+            border_radius: BorderRadius::all(px(14)),
             ..default()
         },
         BackgroundColor(background),
         BorderColor::all(border),
-        children![text_node(definition.name, 12.5, COLOR_TEXT)],
+        Outline::new(px(2), px(0), Color::NONE),
+        children![
+            (
+                Pickable::IGNORE,
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(7),
+                    ..default()
+                },
+                children![
+                    (
+                        Pickable::IGNORE,
+                        Node {
+                            width: px(8),
+                            height: px(8),
+                            border_radius: BorderRadius::all(px(2)),
+                            ..default()
+                        },
+                        UiTransform::from_rotation(Rot2::degrees(45.0)),
+                        BackgroundColor(marker),
+                    ),
+                    text_node(definition.name, 13.5, COLOR_TEXT),
+                ],
+            ),
+            text_node(definition.description, 10.0, COLOR_TEXT_DIM),
+        ],
     ));
     if selected {
         button.insert(ButtonSelected);
     }
 }
 
-fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValues, compact: bool) {
-    let row_height = if compact { 38.0 } else { 44.0 };
-    parent.spawn(section_header("GRAPHICS"));
-    parent.spawn(setting_button(
-        "Quality",
-        PauseValueLabel::Quality,
-        values.quality.to_owned(),
-        PauseAction::CycleQuality,
-        row_height,
-    ));
-    parent.spawn(setting_button(
-        "Tone Mapping",
-        PauseValueLabel::ToneMapping,
-        values.tone_mapping.to_owned(),
-        PauseAction::CycleToneMapping,
-        row_height,
-    ));
-    parent.spawn(setting_button(
-        "Graphics API",
-        PauseValueLabel::GraphicsApi,
-        values.graphics_api.clone(),
-        PauseAction::CycleGraphicsApi,
-        row_height,
-    ));
-}
-
-fn spawn_controls_section(parent: &mut ChildSpawnerCommands, values: &PauseValues, compact: bool) {
-    let row_height = if compact { 38.0 } else { 44.0 };
-    parent.spawn(section_header("WORLD & CONTROLS"));
-    parent.spawn(setting_button(
-        "Time of Day",
-        PauseValueLabel::Time,
-        values.time.clone(),
-        PauseAction::CycleTime,
-        row_height,
-    ));
-    parent.spawn(setting_button(
-        "Day/Night Cycle",
-        PauseValueLabel::DayCycle,
-        values.day_cycle.to_owned(),
-        PauseAction::ToggleDayCycle,
-        row_height,
-    ));
-    parent.spawn(setting_button(
-        "Camera Sensitivity",
-        PauseValueLabel::Sensitivity,
-        values.sensitivity.clone(),
-        PauseAction::CycleSensitivity,
-        row_height,
-    ));
-    parent.spawn(setting_button(
-        "Invert Y",
-        PauseValueLabel::InvertY,
-        values.invert_y.to_owned(),
-        PauseAction::ToggleInvertY,
-        row_height,
-    ));
-}
-
-fn action_button(label: &'static str, action: PauseAction, colors: ButtonColors) -> impl Bundle {
+fn section_card(compact: bool) -> impl Bundle {
+    let padding = if compact { 8.0 } else { 10.0 };
     (
-        Button,
-        ActivateOnPress,
-        Hovered::default(),
-        action,
-        colors,
+        Pickable::IGNORE,
         Node {
             width: percent(100),
-            height: px(48),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
+            flex_direction: FlexDirection::Column,
+            row_gap: px(if compact { 4.0 } else { 6.0 }),
+            padding: UiRect::all(px(padding)),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(14)),
+            border_radius: BorderRadius::all(px(16)),
             ..default()
         },
-        BackgroundColor(colors.normal),
-        BorderColor::all(colors.border_normal),
-        children![(text_node(label, 16.0, COLOR_TEXT))],
+        linear_gradient(
+            LinearGradient::TO_BOTTOM,
+            Color::srgba(0.06, 0.085, 0.14, 0.72),
+            Color::srgba(0.032, 0.047, 0.08, 0.64),
+        ),
+        BorderColor::all(COLOR_CARD_BORDER),
     )
 }
 
@@ -696,10 +818,121 @@ fn section_header(title: &'static str) -> impl Bundle {
         Pickable::IGNORE,
         Node {
             width: percent(100),
-            margin: UiRect::top(px(6)),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(6),
+            margin: UiRect::bottom(px(1)),
             ..default()
         },
-        children![(text_node(title, 10.5, COLOR_SECTION_TITLE))],
+        children![
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: px(3),
+                    height: px(11),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                    ColorStop::new(COLOR_ACCENT_BRIGHT, percent(0.0)),
+                    ColorStop::new(COLOR_ACCENT, percent(100.0)),
+                ])),
+            ),
+            text_node(title, 10.0, COLOR_SECTION_TITLE),
+        ],
+    )
+}
+
+fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValues, compact: bool) {
+    let row_height = if compact { 35.0 } else { 42.0 };
+    parent.spawn(section_card(compact)).with_children(|card| {
+        card.spawn(section_header("GRAPHICS"));
+        card.spawn(setting_button(
+            "Quality",
+            PauseValueLabel::Quality,
+            values.quality.to_owned(),
+            PauseAction::CycleQuality,
+            row_height,
+        ));
+        card.spawn(setting_button(
+            "Tone Mapping",
+            PauseValueLabel::ToneMapping,
+            values.tone_mapping.to_owned(),
+            PauseAction::CycleToneMapping,
+            row_height,
+        ));
+        card.spawn(setting_button(
+            "Graphics API",
+            PauseValueLabel::GraphicsApi,
+            values.graphics_api.clone(),
+            PauseAction::CycleGraphicsApi,
+            row_height,
+        ));
+    });
+}
+
+fn spawn_controls_section(parent: &mut ChildSpawnerCommands, values: &PauseValues, compact: bool) {
+    let row_height = if compact { 35.0 } else { 42.0 };
+    parent.spawn(section_card(compact)).with_children(|card| {
+        card.spawn(section_header("WORLD & CONTROLS"));
+        card.spawn(setting_button(
+            "Time of Day",
+            PauseValueLabel::Time,
+            values.time.clone(),
+            PauseAction::CycleTime,
+            row_height,
+        ));
+        card.spawn(setting_button(
+            "Day/Night Cycle",
+            PauseValueLabel::DayCycle,
+            values.day_cycle.to_owned(),
+            PauseAction::ToggleDayCycle,
+            row_height,
+        ));
+        card.spawn(setting_button(
+            "Camera Sensitivity",
+            PauseValueLabel::Sensitivity,
+            values.sensitivity.clone(),
+            PauseAction::CycleSensitivity,
+            row_height,
+        ));
+        card.spawn(setting_button(
+            "Invert Y",
+            PauseValueLabel::InvertY,
+            values.invert_y.to_owned(),
+            PauseAction::ToggleInvertY,
+            row_height,
+        ));
+    });
+}
+
+fn action_button(
+    label: &'static str,
+    action: PauseAction,
+    colors: ButtonColors,
+    height: f32,
+    primary: bool,
+) -> impl Bundle {
+    let text_color = if primary { COLOR_ON_AMBER } else { COLOR_TEXT };
+    (
+        Button,
+        ActivateOnPress,
+        Hovered::default(),
+        action,
+        colors,
+        Node {
+            width: percent(100),
+            height: px(height),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(14)),
+            ..default()
+        },
+        BackgroundColor(colors.normal),
+        BorderColor::all(colors.border_normal),
+        Outline::new(px(2), px(0), Color::NONE),
+        children![text_node(label, 15.5, text_color)],
     )
 }
 
@@ -723,16 +956,20 @@ fn setting_button(
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::SpaceBetween,
-            padding: UiRect::axes(px(14), px(0)),
+            padding: UiRect::horizontal(px(12)),
             border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(12)),
+            border_radius: BorderRadius::all(px(11)),
             ..default()
         },
         BackgroundColor(colors.normal),
         BorderColor::all(colors.border_normal),
+        Outline::new(px(2), px(0), Color::NONE),
         children![
-            text_node(label, 14.0, COLOR_TEXT),
-            (value_label, text_node(initial_value, 14.0, COLOR_ACCENT)),
+            text_node(label, 13.0, COLOR_TEXT),
+            (
+                value_label,
+                text_node(initial_value, 13.0, COLOR_ACCENT_BRIGHT)
+            ),
         ],
     )
 }
@@ -747,11 +984,30 @@ fn controls_hint() -> impl Bundle {
         Pickable::IGNORE,
         Node {
             width: percent(100),
-            margin: UiRect::top(px(4)),
+            margin: UiRect::top(px(2)),
+            padding: UiRect::axes(px(10), px(6)),
+            align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
+            column_gap: px(6),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(12)),
             ..default()
         },
-        children![(text_node(hint, 10.0, COLOR_HINT))],
+        BackgroundColor(Color::srgba(0.03, 0.045, 0.08, 0.52)),
+        BorderColor::all(COLOR_BORDER_SUBTLE),
+        children![
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: px(3),
+                    height: px(10),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(COLOR_ACCENT),
+            ),
+            text_node(hint, 10.0, COLOR_HINT),
+        ],
     )
 }
 
@@ -826,8 +1082,8 @@ mod tests {
     fn pause_menu_has_no_duplicate_components() {
         use bevy::ecs::system::RunSystemOnce;
 
-        // Both layout branches (stacked portrait and two-column landscape).
-        for width in [393, 1280] {
+        // Stacked portrait, two-column desktop and compact short landscape.
+        for (width, height) in [(393, 800), (1280, 800), (873, 360)] {
             let mut world = World::new();
             world.insert_resource(Lighting::default());
             world.insert_resource(CameraSettings::default());
@@ -837,7 +1093,7 @@ mod tests {
             world.insert_resource(crate::GraphicsApiSetting { preference: None });
             world.spawn((
                 Window {
-                    resolution: bevy::window::WindowResolution::new(width, 800),
+                    resolution: bevy::window::WindowResolution::new(width, height),
                     ..default()
                 },
                 PrimaryWindow,
@@ -845,6 +1101,21 @@ mod tests {
             world
                 .run_system_once(spawn_pause_menu)
                 .expect("pause menu should spawn");
+
+            // Exactly one world card per registry entry, one per tab and one
+            // value label per setting.
+            let mut world_cards = world.query::<&PauseAction>();
+            assert_eq!(
+                world_cards
+                    .iter(&world)
+                    .filter(|action| matches!(action, PauseAction::LoadTemplate(_)))
+                    .count(),
+                TemplateId::ALL.len()
+            );
+            let mut tabs = world.query::<&PauseTabButton>();
+            assert_eq!(tabs.iter(&world).count(), 3);
+            let mut labels = world.query::<&PauseValueLabel>();
+            assert_eq!(labels.iter(&world).count(), 7);
 
             // Every tab can be selected; exactly one page and one tab button
             // stay active at a time.

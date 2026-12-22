@@ -1,41 +1,52 @@
 # StudLume
 
-A sandbox template experience written from scratch in Rust with
-a 3D engine and a physics library (exact crates and versions are declared in Cargo.toml), targeting Android
-(and desktop for development).
+A sandbox template game written in Rust with Bevy 0.20.1 and Avian3D 0.8.0,
+targeting Android (API 31+) with desktop builds for development. Everything is
+built from scratch; no other launcher's code or game files are used or
+bundled.
 
-Meshes are built from primitives; materials are solid colors or
-runtime-generated grid textures, the sky uses painted cubemaps
-(FreeStylized royalty-free skyboxes, with a procedural sky as fallback),
-the Flat Terrain floor uses a painted grass texture, and the UI uses the
-bundled Baloo 2 font (all five weights). No game files are bundled or
-downloaded; the bundled assets are the boot artwork, Baloo 2 fonts,
-painted skyboxes and the grass texture.
+Meshes are procedural or bundled free-license models; materials are solid
+colors, runtime-generated grids or bundled free-license PBR textures. The
+sky uses painted royalty-free cubemaps with a procedural sky fallback. The UI
+uses the bundled Baloo 2 font (five weights). No Mojang or game files are
+bundled or downloaded at runtime; bundled third-party assets are listed with
+their sources and licenses in [`docs/ASSETS.md`](docs/ASSETS.md).
 
 ## Features
 
-- **R6 cube character** built from six boxed parts with a procedural walk
-  swing, physics dynamic body with locked rotation, velocity-based controller.
+- **Characters**: the original R6 block avatar (corner-rounded box parts with
+  procedural walk/idle/air poses) and a bundled CC0 KayKit animated rogue
+  (`Idle`, `Walking_A`, `Running_A`, `Jump_Idle`) driven by an
+  `AnimationGraph`.
 - **Template units**: 1 stud = 0.28 m, `WalkSpeed = 16 studs/s` (4.48 m/s),
   gravity `196.2 studs/s²` (54.936 m/s²), `JumpHeight = 7.2 studs` (2.016 m).
 - **Third-person orbit camera**: FOV 70°, drag to look, wheel/pinch to zoom,
-  5–48 stud range with smooth follow and snap-on-teleport.
-- **Lighting**: warm directional sun with cascaded shadows + cool night
-  moon light, procedural dynamic skybox with sun/moon/stars, drifting cumulus and
-  cirrus clouds, exponential-squared distance fog, player-following volumetric
-  fog with shadowed light shafts, HDR bloom, ACES tone mapping
-  with exposure, vignette, FXAA/SSAO by quality preset, a blob shadow under
-  the player, drifting ambient particles, day/night cycle and
-  Low/Medium/High presets.
-- **Game UI**: floating menu/title, player-count and clock pills, a compact
-  chat, a bottom dock with health and a 4-slot hotbar, a touch
-  joystick/jump overlay, and a tabbed pause menu (Play / Worlds / Settings)
-  with Resume / Reset Character / Leave, a world picker and lighting
-  controls.
+  5–48 stud range with smooth follow and snap-on-teleport. Sensitivity and
+  invert-Y are adjustable from the pause menu.
+- **Lighting**: warm directional sun with cascaded shadows plus cool night
+  moon light, procedural dynamic skybox with sun/moon/stars, drifting cumulus
+  and cirrus clouds, exponential-squared distance fog, emissive ambient
+  particles, a player blob shadow, ACES tone mapping (Reinhard/Linear/Off
+  selectable) with exposure, and a day/night cycle.
+  - **Desktop** presets add HDR, bloom, volumetric fog light shafts (8/16/28
+    steps), Gaussian shadow filtering, vignette, FXAA and SSAO by preset.
+  - **Android** renders an LDR sRGB target without an HDR pass: tone mapping
+    and color grading run in the PBR shader, and bloom, SSAO, vignette, FXAA
+    and volumetric fog are disabled at every preset. Shadows use the
+    single-tap `Hardware2x2` filter at every preset; shadow maps are capped
+    at 1024 px with 1/1/2 cascades over 30/40/56 m (Low/Medium/High).
+- **Game UI**: deep-navy glass panels with warm amber accents, a top bar with
+  menu button, world title, player count, clock and smoothed 4 Hz FPS chip,
+  a recent-lines chat box, a bottom dock with health bar and 4-slot hotbar,
+  a non-interactive touch joystick/JUMP overlay, and a tabbed pause menu
+  (**Play** / **Worlds** / **Settings**) with Resume / Reset Character /
+  Leave, a world picker and graphics/world/control settings. The pause menu
+  balances its settings columns on short landscape screens and animates a
+  panel pop and tab slide.
 - **Three templates** loaded at runtime from the pause menu:
-  - **Baseplate** — 512 × 20 × 512 stud gray baseplate.
-  - **Flat Terrain** — green 512 × 4 × 512 stud field with deterministic
-    cube trees and rocks around a clear spawn area.
+  - **Baseplate** — 512 × 20 × 512 stud gray checker baseplate.
+  - **Forest** — 512 × 4 × 512 stud grassy field with deterministic stylized
+    trees, rocks and props, with trunk/prop colliders.
   - **Obby** — floating obstacle course with two checkpoints, finish pad,
     flags, chat progress, kill plane and checkpoint respawning.
 
@@ -49,7 +60,7 @@ painted skyboxes and the grass texture.
 | Zoom | Two-finger pinch on the right side | Mouse wheel |
 | Hotbar | Tap a slot | `1`–`4` (top row or numpad) |
 | Pause menu | Top-left menu button | `Esc` |
-| Switch world | Pause menu → **WORLDS** | Pause menu → **WORLDS** |
+| Switch world | Pause menu → **Worlds** tab | Pause menu → **Worlds** tab |
 
 In the Obby, falling below the course respawns you at the last checkpoint
 reached. Flags turn from amber to green when their checkpoint is reached.
@@ -60,20 +71,23 @@ reached. Flags turn from amber to green when their checkpoint is reached.
 src/
   lib.rs            App state, GameSet ordering, plugin wiring, engine entry macro
   main.rs           Desktop binary entry (calls studlume::main)
+  android_gles.rs   Android GLES shader patches, placeholder shadow bindings
   constants.rs      Stud-to-meter conversion and template defaults
-  player/           R6 avatar, physics body, movement, animation, health, respawn
-  camera/           Third-person orbit camera and SnapCamera
+  fonts.rs          Baloo 2 font loading and default-font assignment
+  player/           Avatar/character model, physics body, movement, animation, health, respawn
+  camera/           Third-person orbit camera, settings and SnapCamera
   input/            Unified PlayerInput; keyboard/mouse + touch gesture modules
   loading/          Boot splash, loading screen and main menu flow
-  lighting/         Lighting resource, sun/moon, procedural sky, fog, bloom,
-                    quality presets and day/night cycle
-  templates/        Template registry, shared procedural assets and loading;
-                    baseplate.rs, flat_terrain.rs, obby.rs
-  ui/               HUD (top bar, chat, player list, health, hotbar), pause
-                    menu, touch overlay and button styling/observers
+  lighting/         Lighting resource, sun/moon, procedural sky, painted skybox,
+                    fog, bloom, quality presets and day/night cycle
+  templates/        Template registry, shared assets and switching;
+                    baseplate.rs, flat_terrain.rs (Forest), obby.rs
+  ui/               HUD (top bar, chat, health, hotbar), pause menu, touch
+                    overlay and button styling/observers
+assets/             Fonts, skyboxes, textures, models, boot artwork (see docs/ASSETS.md)
 android/            Gradle project that packages libstudlume.so
-.github/workflows/  CI jobs for checks and the Android APK release build
-docs/DECISIONS.md   Engineering decisions for each phase
+docs/               DECISIONS.md, ASSETS.md, MULTIPLAYER_EDITOR.md
+.github/workflows/  CI checks and the Android APK release build
 ```
 
 System ordering in `Update` follows `GameSet`:
@@ -99,61 +113,77 @@ startup. Timings live in `BootConfig` (`src/loading/mod.rs`).
 Requires Rust 1.97.1+ (edition 2024; developed with rustc/cargo 1.100.1).
 
 ```sh
-cargo check -j2
-cargo fmt --check
+cargo fmt --all -- --check
 cargo clippy -j2 --all-targets -- -D warnings
+cargo clippy -j2 --all-targets --target aarch64-linux-android -- -D warnings
 cargo test -j2
 cargo run --release
 ```
 
-On a headless device (no display) use `cargo check` / `cargo test` for
-verification.
+The Android-target clippy pass needs the `aarch64-linux-android` Rust target
+and checks `src/android_gles.rs`, which is `cfg(target_os = "android")`. Tests
+run in GitHub Actions CI; the Termux development host has no NDK
+`libc++_static` archive and cannot link test binaries locally.
 
 ## Android
 
-The Android app (`dev.itsthazg.studlume`, minSdk 28, targetSdk 36,
-landscape-only via `sensorLandscape`) loads
+The Android app (`dev.itsthazg.studlume`, `minSdk 31`, `targetSdk 36`,
+`compileSdk 36`, arm64-v8a only, landscape-only via `sensorLandscape`) loads
 `libstudlume.so` from a `GameActivity` subclass in
 `android/app/src/main/java/dev/itsthazg/studlume/MainActivity.java`. The
 launcher activity (`LauncherActivity.java`) records each launch attempt and
 auto-forwards into the native boot splash and loading screens; if the native
 side keeps dying, it stops forwarding after two attempts and shows the
-recorded Java/native crash logs on screen instead of vanishing. The game
-activity needs API 31 or newer at runtime. The
-crate builds as `["lib", "cdylib"]` and `src/lib.rs` exposes
-the engine entry macro on `pub fn main()`, which generates the `android_main` entry point
-that the activity glue (via the engine's `android-game-activity` feature) calls.
-Startup uses `WinitSettings::mobile()` on Android.
-The engine pulls in `rustls`/wgpu, so no system TLS library is needed.
+recorded Java/native crash logs on screen instead of vanishing. The crate
+builds as `["lib", "cdylib"]`, and `src/lib.rs` exposes the engine entry macro
+on `pub fn main()`, which generates the `android_main` entry point that the
+activity glue (via the engine's `android-game-activity` feature) calls.
+Startup uses `WinitSettings::mobile()` on Android. The engine pulls in
+`rustls`/wgpu, so no system TLS library is needed.
 
 The manifest declares no permissions. The game runs fully offline, collects no
-personal data, and has no accounts, ads, or purchases; treat that as the
-current scope of this build rather than a legal certification.
+personal data, and has no accounts, ads, or purchases. See
+[`SECURITY.md`](SECURITY.md) for vulnerability reporting and scope.
 
 Releases are built by GitHub Actions (`.github/workflows/android.yml`), which
 runs format/clippy/tests, builds the release `cdylib` for `arm64-v8a` with
-`cargo-ndk`, packages it with Gradle 8.13 / AGP 8.13.2, and uploads the APK as a workflow
-artifact. Tag pushes and pushes to `main` publish or update the GitHub
-Release with the APK attached as
-`StudLume-<versionName>-arm64-v8a.apk`. The installed
-version is shown at the top of the entry screen and written to
-`rust-crash.log` as `LAUNCHER ...` and `START ... build=<versionCode>`, so a
-log can be matched to the exact APK that produced it. To sign release builds
-with a real key instead of the debug key, add
+`cargo-ndk` (`-P 31`), packages it with Gradle 8.13 / AGP 8.13.2, and uploads
+the APK as a workflow artifact. Tag pushes and pushes to `main` publish or
+update the GitHub Release with the APK attached as
+`StudLume-<versionName>-arm64-v8a.apk`. The installed version is shown at the
+top of the entry screen and written to `rust-crash.log` as `LAUNCHER ...` and
+`START ... build=<versionCode>`, so a log can be matched to the exact APK that
+produced it. Release builds are signed with the configured release key when
 the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
-`ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets.
+`ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets are present
+(CI materializes the keystore from them); without them, the build falls back
+to the debug key so the APK stays installable.
 
-Building locally needs a JDK 17, the Android SDK (platform 36, build-tools
+Building locally needs JDK 17, the Android SDK (platform 36, build-tools
 36.0.0) and NDK 27.2.12479018:
 
 ```sh
 cargo install cargo-ndk
 ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018" \
-  cargo ndk -t arm64-v8a -P 28 -o android/app/src/main/jniLibs build --release --lib
+  cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs build --release --lib
 cd android && ./gradlew assembleRelease
 ```
 
-The Termux host used for development has no NDK `libc++_static` archive, so
-`cargo test` cannot link there; the same code links and tests pass in CI. The
-APK is arm64-v8a only; the entry screen opens on Android 9 (API 28) or newer,
-and the game activity itself needs API 31 or newer.
+The APK is arm64-v8a only and requires Android 12 (API 31) or newer.
+
+## License
+
+StudLume source code is available under either the MIT license
+([`LICENSE-MIT`](LICENSE-MIT)) or the Apache License 2.0
+([`LICENSE-APACHE`](LICENSE-APACHE)), at your option (`MIT OR Apache-2.0`).
+Bundled third-party assets keep their own licenses; see
+[`docs/ASSETS.md`](docs/ASSETS.md) and
+[`assets/fonts/OFL.txt`](assets/fonts/OFL.txt).
+
+## Documentation
+
+- [`docs/DECISIONS.md`](docs/DECISIONS.md) — engineering decisions per version.
+- [`docs/ASSETS.md`](docs/ASSETS.md) — asset sources, licenses and processing.
+- [`SECURITY.md`](SECURITY.md) — vulnerability reporting and security scope.
+- [`docs/MULTIPLAYER_EDITOR.md`](docs/MULTIPLAYER_EDITOR.md) — design-only
+  architecture for future multiplayer and world-editor work.

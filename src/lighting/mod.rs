@@ -13,8 +13,12 @@
 //! - `quality` selects shadow, bloom, MSAA, FXAA, SSAO, vignette and sky
 //!   texture budgets.
 //!
-//! No image files are loaded: the skybox cubemap is generated at runtime and
-//! refreshed when the time of day changes.
+//! Painted skybox cubemaps can replace the procedural sky per day phase;
+//! otherwise the cubemap is generated at runtime and refreshed when the time
+//! of day changes. Android renders to an LDR target: supported effects there
+//! are limited to the lit PBR pass, skybox, distance fog and in-shader tone
+//! mapping/color grading; bloom, SSAO, vignette, FXAA and volumetric fog are
+//! disabled at every preset.
 
 use bevy::{
     anti_alias::fxaa::Fxaa,
@@ -176,19 +180,30 @@ impl QualityPreset {
     }
 
     /// Resolution of each directional shadow cascade.
+    ///
+    /// Android caps High at 1024 too: a 2048 shadow atlas is 16 MB per
+    /// cascade layer and costs more fill bandwidth than the extra sharpness
+    /// is worth on a phone GPU, which is already the frame-rate bottleneck.
     pub fn shadow_map_size(self) -> usize {
         match self {
             QualityPreset::Low => 512,
             QualityPreset::Medium => 1024,
+            QualityPreset::High if cfg!(target_os = "android") => 1024,
             QualityPreset::High => 2048,
         }
     }
 
     /// Number of shadow cascades around the camera.
+    ///
+    /// Every cascade re-renders all shadow casters, so Android caps High at
+    /// two cascades (and uses one on Low/Medium). Desktop keeps the higher
+    /// quality cascade counts.
     pub fn shadow_cascades(self) -> usize {
         match self {
             QualityPreset::Low => 1,
+            QualityPreset::Medium if cfg!(target_os = "android") => 1,
             QualityPreset::Medium => 2,
+            QualityPreset::High if cfg!(target_os = "android") => 2,
             QualityPreset::High => 4,
         }
     }
@@ -197,21 +212,29 @@ impl QualityPreset {
     ///
     /// Kept tight: the far cascade's texel size grows with this distance, so
     /// a long range means chunky, crawling shadows beyond a few meters.
-    /// Must stay above the volumetric fog cube corner plus the maximum
-    /// camera orbit offset (see the fog/shadow invariant test).
+    /// Where volumetric fog runs, this must stay above the fog cube corner
+    /// plus the maximum camera orbit offset (see the fog/shadow invariant
+    /// test). Android volumetric fog is disabled, so its ranges can shrink
+    /// further to keep Mobile shadow texels dense.
     pub fn shadow_distance(self) -> f32 {
         match self {
+            QualityPreset::Low if cfg!(target_os = "android") => 30.0,
             QualityPreset::Low => 35.0,
+            QualityPreset::Medium if cfg!(target_os = "android") => 40.0,
             QualityPreset::Medium => 50.0,
+            QualityPreset::High if cfg!(target_os = "android") => 56.0,
             QualityPreset::High => 90.0,
         }
     }
 
-    /// Far bound of the first shadow cascade in meters.
+    /// Far bound of the first shadow cascade in meters (ignored when there
+    /// is only one cascade, where `shadow_distance` takes precedence).
     pub fn first_cascade_far_bound(self) -> f32 {
         match self {
             QualityPreset::Low => 20.0,
+            QualityPreset::Medium if cfg!(target_os = "android") => 16.0,
             QualityPreset::Medium => 10.0,
+            QualityPreset::High if cfg!(target_os = "android") => 18.0,
             QualityPreset::High => 12.0,
         }
     }
@@ -272,22 +295,24 @@ impl QualityPreset {
     /// Whether volumetric fog light shafts run at this preset.
     ///
     /// The pass is a full-screen raymarch that samples the sun's shadow maps
-    /// for every fogged pixel. On Android it runs from Medium up (Low skips
-    /// it entirely so the GPU never records the pass).
+    /// for every fogged pixel. It is disabled at every preset on Android:
+    /// the v43 device report showed Medium below 30 FPS and High below
+    /// 20 FPS, and this pass was the largest remaining per-pixel cost there.
+    /// Desktop keeps it on all presets (8/16/28 steps).
     pub fn volumetric_enabled(self) -> bool {
         self.volumetric_steps() > 0
     }
 
     /// Raymarching steps for volumetric fog (0 disables the pass).
     ///
-    /// The pass is full-screen and mobile GLES is bandwidth-bound, so
-    /// Android uses a tighter step budget than desktop, but enough steps
-    /// that shafts stay coherent instead of dissolving into noise.
+    /// Android never records the pass (all presets return 0 so the camera
+    /// and sun components are removed by `apply_lighting` and no full-screen
+    /// raymarch is executed). Desktop uses 8/16/28 steps.
     pub fn volumetric_steps(self) -> u32 {
+        if cfg!(target_os = "android") {
+            return 0;
+        }
         match self {
-            QualityPreset::Low if cfg!(target_os = "android") => 0,
-            QualityPreset::Medium if cfg!(target_os = "android") => 6,
-            QualityPreset::High if cfg!(target_os = "android") => 12,
             QualityPreset::Low => 8,
             QualityPreset::Medium => 16,
             QualityPreset::High => 28,
@@ -369,7 +394,8 @@ pub struct Lighting {
     pub fog: f32,
     /// Bloom intensity, `0.0..=1.0` (disabled at [`QualityPreset::Low`]).
     pub bloom: f32,
-    /// Display tone mapping curve applied after HDR rendering.
+    /// Display tone mapping curve. Applied by the engine's tonemapping
+    /// pass on desktop (HDR) or inside the PBR shader on Android (LDR).
     pub tone_mapping: ToneMappingPreset,
     /// Exposure offset in stops applied through color grading.
     pub exposure: f32,
@@ -1263,8 +1289,9 @@ fn volumetric_wanted(lighting: &Lighting, params: &SkyParams) -> bool {
 
 /// Whether bloom should be on the camera this frame.
 ///
-/// Bloom is a heavy multi-pass effect; it stays off on Android regardless of
-/// HDR support and off on Low quality everywhere.
+/// Bloom is a heavy multi-pass effect; it stays off on Android (which also
+/// renders to an LDR target, so bloom has no HDR buffer to sample) and off
+/// on Low quality everywhere.
 fn bloom_is_wanted(quality: QualityPreset, bloom: f32) -> bool {
     quality.bloom_enabled() && bloom > 0.001 && post_effects_allowed()
 }
@@ -1580,7 +1607,7 @@ fn apply_lighting(
         }
 
         // Bloom is a heavy multi-pass effect; it stays off on Android
-        // regardless of HDR support, and off on Low quality everywhere.
+        // (which renders to an LDR target) and off on Low quality everywhere.
         let bloom_wanted = bloom_is_wanted(quality, lighting.bloom);
         let desired_intensity =
             (lighting.bloom * BLOOM_MAX_INTENSITY).clamp(0.0, BLOOM_MAX_INTENSITY);
@@ -1612,7 +1639,7 @@ fn apply_lighting(
         // Volumetric fog / light shafts: no environment map, so ambient
         // contribution is zero; steps follow the quality preset. The camera
         // and sun components are removed whenever the pass is disabled
-        // (Android Low, night, zero brightness) so no full-screen
+        // (all Android presets, night, zero brightness) so no full-screen
         // raymarch is recorded.
         match volumetric_fog {
             Some(mut active) => {
@@ -1684,7 +1711,8 @@ fn apply_lighting(
             }
         }
 
-        // Vignette post effect (quality-gated: Medium/High on every platform).
+        // Vignette post effect (quality-gated: Medium/High on desktop
+        // only; Android skips the full-screen pass at every preset).
         let vignette_wanted = quality.vignette_enabled() && lighting.vignette > 0.001;
         match vignette {
             Some(mut active_vignette) => {
@@ -1739,14 +1767,12 @@ fn apply_lighting(
             }
         }
 
-        // Shadow edge filtering follows the preset on Android: the cheap
-        // single-tap hardware PCF on Low/Medium, the smoother 9-tap
-        // Gaussian on High (the preset users pick when shadow quality
-        // matters). Desktop always uses the engine default (Gaussian).
-        // Toggling the component re-specializes the mesh pipelines once
-        // per quality change, which is acceptable for a rare settings flip.
-        let hardware_shadow_filter =
-            cfg!(target_os = "android") && !matches!(quality, QualityPreset::High);
+        // Android always uses the cheap single-tap hardware PCF shadow
+        // filter, including High: the smoother 9-tap Gaussian costs nine
+        // taps per lit fragment (18 in cascade overlap), which is too much
+        // for the phone GPUs this build targets. Desktop keeps the engine
+        // default (Gaussian).
+        let hardware_shadow_filter = cfg!(target_os = "android");
         match shadow_filter {
             Some(_) => {
                 if !hardware_shadow_filter {
@@ -1782,6 +1808,13 @@ struct AmbientParticleMaterial {
 const PARTICLE_EMISSIVE_SCALE: f32 = 60.0;
 
 /// Number of ambient particles around the player.
+///
+/// Each mote is its own mesh draw, so Android uses a smaller budget; Low
+/// hides the particles entirely.
+#[cfg(target_os = "android")]
+pub const AMBIENT_PARTICLE_COUNT: usize = 14;
+/// Number of ambient particles around the player on desktop.
+#[cfg(not(target_os = "android"))]
 pub const AMBIENT_PARTICLE_COUNT: usize = 36;
 
 /// Half-extent (meters) of the box particles stay inside around the player.
@@ -2134,10 +2167,28 @@ mod tests {
         let low = QualityPreset::Low;
         let medium = QualityPreset::Medium;
         let high = QualityPreset::High;
-        assert!(low.shadow_map_size() < medium.shadow_map_size());
-        assert!(medium.shadow_map_size() < high.shadow_map_size());
-        assert!(low.shadow_cascades() < medium.shadow_cascades());
-        assert!(medium.shadow_cascades() < high.shadow_cascades());
+        // Desktop keeps three strictly distinct tiers; Android caps the
+        // shadow map/cascade budgets, so those two may tie between tiers
+        // there while Low < High still holds.
+        assert!(low.shadow_map_size() <= medium.shadow_map_size());
+        assert!(medium.shadow_map_size() <= high.shadow_map_size());
+        assert!(low.shadow_cascades() <= medium.shadow_cascades());
+        assert!(medium.shadow_cascades() <= high.shadow_cascades());
+        assert!(low.shadow_map_size() < high.shadow_map_size());
+        assert!(low.shadow_cascades() < high.shadow_cascades());
+        if cfg!(target_os = "android") {
+            assert_eq!(low.shadow_map_size(), 512);
+            assert_eq!(medium.shadow_map_size(), 1024);
+            assert_eq!(high.shadow_map_size(), 1024);
+            assert_eq!(low.shadow_cascades(), 1);
+            assert_eq!(medium.shadow_cascades(), 1);
+            assert_eq!(high.shadow_cascades(), 2);
+        } else {
+            assert!(low.shadow_map_size() < medium.shadow_map_size());
+            assert!(medium.shadow_map_size() < high.shadow_map_size());
+            assert!(low.shadow_cascades() < medium.shadow_cascades());
+            assert!(medium.shadow_cascades() < high.shadow_cascades());
+        }
         assert!(low.shadow_distance() < medium.shadow_distance());
         assert!(medium.shadow_distance() < high.shadow_distance());
         assert!(!low.bloom_enabled());
@@ -2162,32 +2213,34 @@ mod tests {
     fn volumetric_fog_volume_stays_within_shadow_cascades() {
         let max_camera_offset = crate::constants::studs(crate::camera::MAX_DISTANCE_STUDS);
         for preset in QualityPreset::ALL {
-            let corner = fog_volume_half_extent(preset) * 3.0_f32.sqrt();
-            assert!(
-                corner + max_camera_offset < preset.shadow_distance(),
-                "{preset:?}: fog corner {corner} + camera offset {max_camera_offset} \
-                 exceeds shadow distance {}",
-                preset.shadow_distance()
-            );
             if preset.volumetric_enabled() {
+                // Only the presets that actually record the raymarch need the
+                // fog cube inside the sun's shadow cascades. Android disables
+                // the pass everywhere, so its shadow ranges can ignore this.
+                let corner = fog_volume_half_extent(preset) * 3.0_f32.sqrt();
+                assert!(
+                    corner + max_camera_offset < preset.shadow_distance(),
+                    "{preset:?}: fog corner {corner} + camera offset {max_camera_offset} \
+                     exceeds shadow distance {}",
+                    preset.shadow_distance()
+                );
                 assert!(preset.volumetric_steps() >= 4);
             } else {
                 assert_eq!(preset.volumetric_steps(), 0);
             }
         }
-        assert!(QualityPreset::High.volumetric_enabled());
         #[cfg(target_os = "android")]
         {
-            assert!(!QualityPreset::Low.volumetric_enabled());
-            assert!(QualityPreset::Medium.volumetric_enabled());
-            assert!(
-                QualityPreset::Medium.volumetric_steps() < QualityPreset::High.volumetric_steps()
-            );
+            for preset in QualityPreset::ALL {
+                assert!(!preset.volumetric_enabled());
+                assert_eq!(preset.volumetric_steps(), 0);
+            }
         }
         #[cfg(not(target_os = "android"))]
         {
-            assert!(QualityPreset::Low.volumetric_enabled());
-            assert!(QualityPreset::Medium.volumetric_enabled());
+            for preset in QualityPreset::ALL {
+                assert!(preset.volumetric_enabled());
+            }
             assert!(
                 QualityPreset::Low.volumetric_steps() < QualityPreset::Medium.volumetric_steps()
             );
@@ -2258,21 +2311,28 @@ mod tests {
         let midnight = sky_params(0.0);
 
         lighting.quality = QualityPreset::High;
-        assert!(volumetric_wanted(&lighting, &noon));
         assert!(!volumetric_wanted(&lighting, &midnight));
         assert!(!volumetric_wanted(&lighting, &sky_params(5.0)));
+        assert_eq!(
+            volumetric_wanted(&lighting, &noon),
+            !cfg!(target_os = "android")
+        );
 
         lighting.brightness = 0.0;
         assert!(!volumetric_wanted(&lighting, &noon));
 
         lighting.brightness = 1.0;
-        assert!(volumetric_wanted(&lighting, &noon));
         #[cfg(target_os = "android")]
         {
-            lighting.quality = QualityPreset::Low;
-            assert!(!volumetric_wanted(&lighting, &noon));
-            // Medium also raymarches on Android (fewer steps), so shafts
-            // are visible without forcing the High preset.
+            // Android never records the volumetric pass at any preset.
+            for quality in QualityPreset::ALL {
+                lighting.quality = quality;
+                assert!(!volumetric_wanted(&lighting, &noon));
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            assert!(volumetric_wanted(&lighting, &noon));
             lighting.quality = QualityPreset::Medium;
             assert!(volumetric_wanted(&lighting, &noon));
         }
@@ -2326,8 +2386,8 @@ mod tests {
             assert_eq!(medium.sky_face_size(), 64);
             assert_eq!(high.sky_face_size(), 96);
             assert_eq!(low.volumetric_steps(), 0);
-            assert_eq!(medium.volumetric_steps(), 6);
-            assert_eq!(high.volumetric_steps(), 12);
+            assert_eq!(medium.volumetric_steps(), 0);
+            assert_eq!(high.volumetric_steps(), 0);
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -2351,6 +2411,13 @@ mod tests {
             let header = std::fs::read(&file).expect("sky readable");
             assert_eq!(&header[..8], b"\x89PNG\r\n\x1a\n", "{path} is not a PNG");
         }
+    }
+
+    #[test]
+    fn ambient_particle_budget_is_reduced_on_android() {
+        let count = AMBIENT_PARTICLE_COUNT;
+        let expected = if cfg!(target_os = "android") { 14 } else { 36 };
+        assert_eq!(count, expected);
     }
 
     #[test]

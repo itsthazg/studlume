@@ -26,6 +26,12 @@
 //! `textureLod(sampler2DShadow, ..., 0.0)`, core GLSL ES 3.00). The same
 //! patch skips the point/spot-light raymarch because StudLume only uses
 //! directional lighting and the extra full-screen loop is costly on phones.
+//!
+//! Android deliberately stays on an LDR (8-bit sRGB) render target: the PBR
+//! shader's `TONEMAP_IN_SHADER` path applies tone mapping and color grading
+//! inside the lit fragment shader, so skipping `Hdr` avoids allocating and
+//! blitting a half-float full-resolution target (and the extra full-screen
+//! tonemapping pass) on bandwidth-bound mobile GLES GPUs.
 
 /// Asset path of Bevy's embedded shadow-sampling shader library.
 #[cfg(target_os = "android")]
@@ -248,10 +254,7 @@ pub fn patch_volumetric_fog_source(source: &str) -> Option<String> {
 
 #[cfg(target_os = "android")]
 mod plugin {
-    use std::sync::atomic::{AtomicU8, Ordering};
-
     use bevy::{
-        camera::Hdr,
         pbr::{
             CORE_3D_SHADOW_MAP_FORMAT, ExtractedDirectionalLight, ExtractedPointLight,
             ViewShadowBindings, prepare_lights,
@@ -261,24 +264,17 @@ mod plugin {
             Render, RenderApp, RenderStartup, RenderSystems,
             render_resource::{
                 Extent3d, Texture, TextureAspect, TextureDescriptor, TextureDimension,
-                TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
-                TextureViewDimension,
+                TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
             },
-            renderer::{RenderAdapter, RenderDevice},
+            renderer::RenderDevice,
         },
         shader::{Shader, Source},
     };
-
-    use crate::camera::MainCamera;
 
     use super::{
         SHADOW_SAMPLING_PATH, VOLUMETRIC_FOG_PATH, patch_shadow_sampling_source,
         patch_volumetric_fog_source,
     };
-
-    /// `0` until the renderer reports back, then `1` (unsupported) or `2`
-    /// (supported). HDR unlocks the tonemapping/color-grading pass and bloom.
-    static HDR_SUPPORT: AtomicU8 = AtomicU8::new(0);
 
     #[derive(Resource)]
     struct ShadowSamplingShader(Handle<Shader>);
@@ -312,16 +308,12 @@ mod plugin {
                 .insert_resource(VolumetricFogShader(volumetric_fog))
                 .add_systems(
                     Update,
-                    (
-                        patch_shadow_sampling_shader,
-                        patch_volumetric_fog_shader,
-                        apply_hdr_when_supported,
-                    ),
+                    (patch_shadow_sampling_shader, patch_volumetric_fog_shader),
                 );
 
             if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
                 render_app
-                    .add_systems(RenderStartup, (init_shadow_fallbacks, detect_hdr_support))
+                    .add_systems(RenderStartup, init_shadow_fallbacks)
                     .add_systems(
                         Render,
                         replace_shadow_view_bindings
@@ -412,45 +404,6 @@ mod plugin {
             if !directional_shadows {
                 bindings.directional_light_depth_texture = fallbacks.directional_texture.clone();
                 bindings.directional_light_depth_texture_view = fallbacks.directional_view.clone();
-            }
-        }
-    }
-
-    /// Probe the GLES adapter for a half-float render target once the render
-    /// device exists. Mali-class GPUs support it; older drivers do not.
-    fn detect_hdr_support(adapter: Res<RenderAdapter>) {
-        let features = adapter.get_texture_format_features(TextureFormat::Rgba16Float);
-        let supported = features
-            .allowed_usages
-            .contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING);
-        HDR_SUPPORT.store(if supported { 2 } else { 1 }, Ordering::Relaxed);
-        crate::log_milestone(&format!("RENDER hdr_supported={supported}"));
-    }
-
-    /// Switch the main camera to an HDR target once the adapter is known to
-    /// support one, so the engine tonemapping/color-grading pass and bloom
-    /// become available on Android without risking an unsupported format.
-    fn apply_hdr_when_supported(
-        mut commands: Commands,
-        cameras: Query<Entity, With<MainCamera>>,
-        mut applied: Local<bool>,
-    ) {
-        if *applied {
-            return;
-        }
-        match HDR_SUPPORT.load(Ordering::Relaxed) {
-            0 => {}
-            1 => *applied = true,
-            _ => {
-                let mut any = false;
-                for entity in &cameras {
-                    commands.entity(entity).insert(Hdr);
-                    any = true;
-                }
-                if any {
-                    *applied = true;
-                    crate::log_milestone("RENDER hdr enabled");
-                }
             }
         }
     }

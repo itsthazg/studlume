@@ -211,19 +211,16 @@ fn spawn_camera(mut commands: Commands) {
             }),
             Transform::from_translation(position).looking_at(focus, Vec3::Y),
         ))
-        // HDR targets are required for bloom on desktop. Android starts on
-        // the LDR swapchain and `android_gles` inserts `Hdr` at runtime when
-        // the GLES driver can render to half-float targets (so tone mapping
-        // and color grading still run); several mobile drivers mishandle
-        // half-float render passes.
+        // HDR targets enable bloom on desktop. Android stays on the LDR
+        // swapchain: the PBR shader applies tone mapping and color grading
+        // in-shader when `Hdr` is absent, avoiding a half-float full-screen
+        // target plus a separate tonemapping pass on bandwidth-bound GLES.
         .insert_if(bevy::camera::Hdr, || !cfg!(target_os = "android"))
         // The default Gaussian shadow filter taps the shadow map 9 times
-        // per lit fragment (18 in cascade overlap zones). On Android GLES
-        // start with the single hardware-PCF tap instead; at phone pixel
-        // densities the harder shadow edges are acceptable and the main
-        // pass gets dramatically cheaper. The lighting plugin removes this
-        // component on the High preset (Gaussian there); desktop always
-        // uses the engine default (Gaussian).
+        // per lit fragment (18 in cascade overlap zones). Android uses the
+        // single hardware-PCF tap at every preset; at phone pixel densities
+        // the harder shadow edges are acceptable and the main pass gets
+        // dramatically cheaper. Desktop keeps the engine default (Gaussian).
         .insert_if(ShadowFilteringMethod::Hardware2x2, || {
             cfg!(target_os = "android")
         });
