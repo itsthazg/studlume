@@ -1088,6 +1088,7 @@ mod tests {
 
         let mut world = World::new();
         world.insert_resource(Lighting::default());
+        world.insert_resource(BenchmarkControls::default());
         world
             .run_system_once(update_player_shadow)
             .expect("blob shadow system should initialize");
