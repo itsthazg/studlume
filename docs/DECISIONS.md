@@ -3,11 +3,11 @@
 Important engineering decisions for `studlume`.
 
 > Status note: entries are chronological. The current release is `v0.1.0`
-> (`versionCode 47`); the **v47** entry supersedes the v44 debug-key release
-> signing fallback and v46 launcher icon source, and the **v44** entry supersedes
-> earlier Android rendering
-> and UI-palette statements listed there. The early reference sections below
-> are kept in sync with the current code.
+> (`versionCode 48`); the **v48** entry adds the SBLS.xml splash/loading flow,
+> the **v47** entry supersedes the v44 debug-key release signing fallback and
+> v46 launcher icon source, and the **v44** entry supersedes earlier Android
+> rendering and UI-palette statements listed there. The early reference
+> sections below are kept in sync with the current code.
 
 ## Engine and dependencies
 
@@ -891,6 +891,68 @@ Important engineering decisions for `studlume`.
     or adb is available in the development environment, so this is
     explicitly not claimed as verified.
   - Release metadata bumps `versionCode` to 47 (`versionName 0.1.0`).
+- v48 splash/boot/loading screens from the Alight Motion scene `SBLS.xml`
+  (`/sdcard/project/SBLS.xml`, `SplashBootLoadingScreens`, 1080x2400,
+  `totalTime=2257` ms, 120 fps):
+  - **Splash timeline** (`src/loading/mod.rs`): the boot state now plays
+    the XML scene over its exact 2.257 s duration. Layer timings and keyframes
+    are taken from the XML: background 0–2007 ms; SL monogram 0–2083 ms at
+    XML centre (590,1085), size 365.384x319.373; `StudLume` wordmark
+    375–2120 ms at (580,1480), size 807.219x242.913, with scale keyframes
+    (379: 0, 522: 0.505439/0.473421, 646: 1.015834/1.173087, 667:
+    1.015834/1.008591) and opacity (379: 0, 522: 0.4, 667: 1); yellow disc
+    (`#ffffe315`) 0→600 px at 1391 ms→1500 px at 1494 ms from 1287 ms;
+    white disc (`#fffffdfa`) 0→600 px at 2116 ms→1500 px at 2219 ms from
+    2012 ms; black overlay 1 at 4 ms→0.3 at 54 ms→0 at 129 ms. Every
+    keyframe segment uses the XML `cubicBezier 0.42 0 0.58 1` (`ease-in-out`)
+    easing, solved numerically in `ease_in_out_bezier`. Draw order
+    (bottom→top) follows the XML element order (first = back): background,
+    SL monogram, wordmark, yellow disc, white disc, black overlay. The discs
+    therefore wipe over the logo layers — the white disc's 600 px waypoint at
+    2116 ms just covers the wordmark glyph bounds and the logo trims at
+    2083/2120 ms are hidden underneath it — and the black overlay is the
+    topmost layer, fading out over the first 129 ms. The final frame is a
+    full-white field.
+  - **Landscape adaptation**: the app is landscape-only while the scene is
+    portrait. `splash_layout` uses `unit = min(window.x, window.y)/1080`
+    for element sizes, cover-fits the background, centres the monogram and
+    discs at 35% height and the wordmark at 73% height in landscape windows
+    (matching the supplied 2400x1080 loading artwork), and maps XML
+    fractional positions in portrait windows (clamping the wordmark gap at
+    peak pop scale). Disc radii scale by the XML radius ×
+    `max(1500*unit, farthest-corner distance + margin) / 1500` so the final
+    white disc always covers any aspect ratio. The six layers are Bevy UI
+    child nodes updated per frame (`Node` left/top/width/height, scaled
+    wordmark node, disc `BorderRadius::MAX`, `ImageNode`/`BackgroundColor`
+    alpha); there is no text or font in the splash. A unit test checks the
+    six child layers match the XML draw order.
+  - **Flow**: splash ends (or is skipped with tap/click/Space/Enter after
+    `skip_after_secs`) on a full-white frame, then switches to `Loading`
+    with a white `FadeMode::In` so the loading artwork is revealed from
+    white. `FadeMode` now carries a `Color` for both `Out` and `In`
+    transitions. Loading enters with `loading_landscape.png` (2400x1080) or
+    `loading_portrait.png` (1080x2400) chosen by window aspect, switches
+    the handle on the single `LoadingBg` image node, cover-fits it, waits
+    for the active image's asset load state plus `min_loading_secs`, and
+    then uses the existing black fade out to `Playing`. Asset wait for the
+    splash is capped at 1 s and the loading wait by `timeout_secs` (10 s).
+    `BootConfig` keeps `boot_secs = 2.257`, `skip_after_secs = 0.7`,
+    `fade_secs = 0.5`, `min_loading_secs = 0.7`, `timeout_secs = 10.0`; the
+    old `use_full_logo` toggle was removed with the old artwork.
+  - **Assets** (`docs/ASSETS.md`): copied five supplied files from
+    `/sdcard/project/boot/` unchanged into `assets/studlume/` as
+    `splash_background.png` (background.png), `splash_sl.png` (SL.png),
+    `splash_text.png` (text.png), `loading_landscape.png` (boot2.png) and
+    `loading_portrait.png` (boot1.png); removed the obsolete
+    `boot_logo.png`/`boot_logo_small.png`. The supplied `cube*.png` and
+    `particles*.png` masters are not referenced by the XML or bundled.
+  - **Tests** (`src/loading/mod.rs`): unit tests cover the cubic-Bézier
+    easing, every XML keyframe/trim point, portrait XML layout and
+    landscape/aspect coverage (including the final white disc covering all
+    corners), the six-layer splash and one-artwork loading screen structure
+    with no text, and default config timings. Tests run in CI (local Termux
+    cannot link the Bevy test binary).
+  - Release metadata bumps `versionCode` to 48 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -908,7 +970,7 @@ Important engineering decisions for `studlume`.
   from environment variables in `android/app/build.gradle`; no keystore is
   committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 47`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 48`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
@@ -916,8 +978,8 @@ Important engineering decisions for `studlume`.
 ## Boot, loading and main menu
 
 - `AppState` gained `Boot` (default), `Loading` and `MainMenu` before
-  `Playing`. Startup goes `Boot -> Loading -> Playing` directly (about two
-  seconds of splash plus loading, then a gradual fade into the world); the
+  `Playing`. Startup goes `Boot -> Loading -> Playing` directly (2.257 s
+  XML splash plus at least 0.7 s loading, then fades into the world); the
   `MainMenu` screen remains in code but is off the startup path. Virtual
   time is paused outside `Playing`/`Paused` handling, so gameplay, physics
   stepping and the day cycle stay frozen behind the boot/loading screens;
@@ -926,36 +988,32 @@ Important engineering decisions for `studlume`.
   `OnEnter(AppState::Loading)` and stays hidden behind the loading screen.
 - Boot/loading timers (boot start, loading start, cross-fade) use
   `Time<Real>`, not default `Time`, because virtual time is paused outside
-  `Playing`/`Paused` and would freeze them. The logo handle is created via
-  `FromWorld` while plugins are built, because the initial `OnEnter(Boot)`
-  runs in `StateTransition` before `Startup`; chaining each `OnEnter` system
-  group guarantees `begin_loading` initializes state before
-  `spawn_loading_screen` reads it.
-- The loading screen waits for real work: the async logo texture load through
-  the asset server and a minimum display time. A load that fails or exceeds
-  the 10s timeout marks the logo step done and continues silently so startup
-  never hangs. Boot plus minimum loading stays about two seconds in total,
-  then the flow fades straight into gameplay with no button presses.
-- The Android activities are locked to `sensorLandscape` (both landscape
-  orientations, no activity recreation thanks to the existing
-  `configChanges`). The boot artwork covers portrait windows; in landscape
-  it is cropped to the measured logo region (glow, cube and wordmark) and
-  fitted to the height, so the wordmark stays visible and the logo is not a
-  narrow strip. The crop rect lives in `BootLogoHandle`.
-- Screens cross-fade through one persistent black overlay with cubic
-  easing. Boot and Loading are background-only: each screen root contains
-  just one artwork `ImageNode` (full `boot_logo.png` by default, or
-  `boot_logo_small.png` when `BootConfig.use_full_logo` is disabled) with
-  `NodeImageMode::Stretch` on the artwork-sized node (the default Auto mode
-  re-fits the image inside the node and leaves black bars). Boot uses the
-  "scale + fade" splash (pop in with an ease-out-back overshoot from
-  0.7x, hold, then zoom away to 1.45x while fading out over the last
-  0.5 s; see `boot_logo_transform`). There is no loading bar, status/tip/
-  error text, skip hint, glow overlay or particle layer; the tips file was
-  removed.
-- Logo variants live in `assets/studlume/` (`boot_logo.png` 1080x2400 and
-  `boot_logo_small.png` 540x1200); the Gradle project packages the
-  project-level `assets/` dir.
+  `Playing`/`Paused` and would freeze them. All splash/loading image
+  handles live in `SplashAssets` created via `FromWorld` while plugins are
+  built, because the initial `OnEnter(Boot)` runs in `StateTransition`
+  before `Startup`; chaining each `OnEnter` system group guarantees the
+  timers are initialized before the screen spawn reads them.
+- The splash follows `SBLS.xml` (v48): six UI layers in the XML's
+  back-to-front draw order (background, SL monogram, `StudLume` wordmark,
+  yellow disc, white disc, black fade overlay), evaluated from the exact
+  XML keyframes with `cubicBezier 0.42 0 0.58 1` easing, ending on a
+  full-white frame. The discs wipe over the logo; the splash starts once
+  its three layer textures are loaded or after a 1 s cap, and can be
+  skipped with tap/click/Space/Enter after 0.7 s. On finish/skip it enters
+  `Loading` with a white fade-in so the loading artwork is revealed from
+  white.
+- The loading screen shows one pre-composed artwork (`loading_landscape.png`
+  in landscape, `loading_portrait.png` in portrait), cover-fitted with
+  `NodeImageMode::Stretch` on the cover-sized node. It waits for real work:
+  the active image's async asset load through the asset server (10 s timeout
+  so a failed asset never hangs startup) and a 0.7 s minimum display time,
+  then cross-fades to gameplay over black. There is no loading bar, text,
+  skip hint or extra overlay.
+- Splash/loading artwork lives in `assets/studlume/` (`splash_background.png`,
+  `splash_sl.png`, `splash_text.png`, `loading_landscape.png`,
+  `loading_portrait.png`); the Gradle project packages the project-level
+  `assets/` dir. Source files are the user-supplied `/sdcard/project/boot/`
+  artwork, inventoried in `docs/ASSETS.md`.
 - The main menu has a world picker row (every `TemplateRegistry` entry,
   current world highlighted); picking one loads that template and starts
   play, exactly like the pause-menu world row.

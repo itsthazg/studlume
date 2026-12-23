@@ -21,7 +21,7 @@
 //!
 //! Font files live in `assets/fonts/` (packaged into the APK like the boot
 //! artwork) and are loaded through the asset server, mirroring
-//! `BootLogoHandle`. They are the Baloo 2 faces from the project font
+//! `SplashAssets`. They are the Baloo 2 faces from the project font
 //! folder: OFL-licensed, with Vietnamese subset coverage.
 
 use bevy::{

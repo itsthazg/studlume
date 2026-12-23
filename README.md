@@ -123,17 +123,30 @@ System ordering in `Update` follows `GameSet`:
 ## Boot splash and loading
 
 The app starts `Boot -> Loading -> Playing`: opening it goes straight
-through the boot splash and loading screen into the 3D world, with no
-button presses. Boot plus loading takes about two seconds in total, then
-the screens fade out gradually into gameplay. Both screens show only the
-full-screen `assets/studlume/boot_logo.png` artwork (the 540x1200 variant
-is only used when `BootConfig.use_full_logo` is disabled): it covers
-portrait screens and fits the logo region to landscape ones, with no
-loading bar, text, particles or overlay. The boot splash can still be
-skipped with a tap after the first fraction of a second. Behind the
-artwork the loading screen waits for the async logo load and a short
-minimum display time, with a timeout so a failed asset never hangs
-startup. Timings live in `BootConfig` (`src/loading/mod.rs`).
+through the animated splash and loading screen into the 3D world, with no
+button presses. The splash reproduces the Alight Motion scene
+`SplashBootLoadingScreens` (`SBLS.xml`, 1080x2400, 2257 ms): a black fade
+reveals the particle background and SL monogram, the `StudLume` wordmark
+pops in at 375 ms with the XML scale/opacity keyframes and `ease-in-out`
+Bézier easing, a yellow disc bursts outward from 1287 ms, then a near-white
+disc expands from 2012 ms and covers the scene, ending on a full-white frame
+that fades away to reveal the loading screen. The splash uses the separate
+layers `assets/studlume/splash_background.png`, `splash_sl.png` and
+`splash_text.png` (no fonts are needed; the wordmark is artwork). The scene
+is authored for portrait; landscape windows keep the same timings, layer
+order and element sizes scaled to window height, with the monogram above
+the wordmark like the supplied landscape loading artwork. There is no
+loading bar, text, skip hint or particle layer beyond the XML scene's own
+discs.
+
+The loading screen shows one pre-composed image, `loading_landscape.png`
+(2400x1080) or `loading_portrait.png` (1080x2400) chosen by window aspect,
+cover-fitted to the screen. Behind the artwork it waits for the active
+image's async load and a minimum display time, with a timeout so a failed
+asset never hangs startup, then fades to gameplay over black. The splash
+can be skipped with a tap, click, Space or Enter after `skip_after_secs`;
+it then hands over to loading with the white fade. Timings and splash
+layout live in `BootConfig` and `src/loading/mod.rs`.
 
 ## Building and testing
 

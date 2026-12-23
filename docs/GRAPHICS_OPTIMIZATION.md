@@ -125,11 +125,12 @@ environment (no adb and no Redmi Note 12S attached). On the target Redmi Note
   the patched shaders compiled and rendered on the target GPU.
 
 This check must be signed off from target-device logs before UI/visual tuning
-is considered validated; v47 remains pending that run.
+is considered validated; v48 remains pending that run (v48 changes only the
+splash/loading screens, so the P0 graphics baseline is unaffected).
 
 ### Target-device results
 
-_Pending: install the v47 release APK, run the trigger command above, and copy
+_Pending: install the v48 release APK, run the trigger command above, and copy
 `benchmark-results.log` back to `/sdcard/project/`._
 
 | Scenario | Avg FPS | 1% low FPS | p99 ms | Max ms | Δ avg vs baseline |
