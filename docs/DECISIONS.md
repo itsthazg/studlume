@@ -3,11 +3,12 @@
 Important engineering decisions for `studlume`.
 
 > Status note: entries are chronological. The current release is `v0.1.0`
-> (`versionCode 48`); the **v48** entry adds the SBLS.xml splash/loading flow,
-> the **v47** entry supersedes the v44 debug-key release signing fallback and
-> v46 launcher icon source, and the **v44** entry supersedes earlier Android
-> rendering and UI-palette statements listed there. The early reference
-> sections below are kept in sync with the current code.
+> (`versionCode 49`); the **v49** entry replaces the launcher icon source with
+> `/sdcard/project/icon.png` (superseding the v47 `icon_app.png` artwork), the
+> **v48** entry adds the SBLS.xml splash/loading flow, the **v47** entry
+> supersedes the v44 debug-key release signing fallback, and the **v44** entry
+> supersedes earlier Android rendering and UI-palette statements listed there.
+> The early reference sections below are kept in sync with the current code.
 
 ## Engine and dependencies
 
@@ -953,6 +954,16 @@ Important engineering decisions for `studlume`.
     with no text, and default config timings. Tests run in CI (local Termux
     cannot link the Bevy test binary).
   - Release metadata bumps `versionCode` to 48 (`versionName 0.1.0`).
+- v49 launcher icon replacement:
+  - Replaced all ten `mipmap-*/ic_launcher.png` and `ic_launcher_round.png`
+    resources from the supplied `/sdcard/project/icon.png` (1024x1024 RGBA
+    PNG, fully opaque; orange particle background with the yellow SL tile
+    and `StudLume` wordmark matching the splash artwork, distinct from the
+    v47 `icon_app.png` source). Flattened to RGB and Lanczos-downscaled to
+    48/72/96/144/192 px; square and round entries remain identical
+    full-bleed artwork.
+  - `docs/ASSETS.md` records `/sdcard/project/icon.png` as the icon source.
+  - Release metadata bumps `versionCode` to 49 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -970,7 +981,7 @@ Important engineering decisions for `studlume`.
   from environment variables in `android/app/build.gradle`; no keystore is
   committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 48`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 49`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
