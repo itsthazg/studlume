@@ -435,17 +435,23 @@ fn trigger_file_path() -> Option<PathBuf> {
     None
 }
 
+/// Read the current benchmark request without consuming it (desktop env
+/// variable, or the Android trigger file written by `MainActivity`).
+/// The loading screen uses this to skip Home for benchmark launches;
+/// [`take_benchmark_request`] later consumes the trigger file once gameplay
+/// begins.
+pub fn benchmark_requested() -> bool {
+    let env_value = std::env::var(BENCHMARK_ENV).ok();
+    let trigger_contents = trigger_file_path().and_then(|path| std::fs::read_to_string(path).ok());
+    benchmark_requested_from(env_value.as_deref(), trigger_contents.as_deref())
+}
+
 /// Read and consume the benchmark request (desktop env var, or the Android
 /// trigger file written by `MainActivity`). The trigger file is deleted so
 /// the next normal launch does not run the benchmark again.
 fn take_benchmark_request() -> bool {
-    let env_value = std::env::var(BENCHMARK_ENV).ok();
-    let trigger_path = trigger_file_path();
-    let trigger_contents = trigger_path
-        .as_ref()
-        .and_then(|path| std::fs::read_to_string(path).ok());
-    let requested = benchmark_requested_from(env_value.as_deref(), trigger_contents.as_deref());
-    if let Some(path) = trigger_path
+    let requested = benchmark_requested();
+    if let Some(path) = trigger_file_path()
         && path.exists()
     {
         let _ = std::fs::remove_file(path);
@@ -801,6 +807,33 @@ mod tests {
         assert!(benchmark_requested_from(None, Some("1\n")));
         assert!(!benchmark_requested_from(None, None));
         assert!(!benchmark_requested_from(Some("0"), Some("0")));
+    }
+
+    #[test]
+    fn desktop_request_check_reads_the_environment_without_consuming() {
+        // Removing the variable is safe; tests never set it concurrently.
+        let previous = std::env::var_os(BENCHMARK_ENV);
+        if let Some(value) = previous.as_ref() {
+            assert!(parse_benchmark_trigger(&value.to_string_lossy()));
+        }
+        // SAFETY: no other test reads or writes this variable except through
+        // the engine's read-only lookups, which tolerate any valid value.
+        unsafe {
+            std::env::remove_var(BENCHMARK_ENV);
+        }
+        assert!(!benchmark_requested());
+        assert!(!take_benchmark_request());
+        unsafe {
+            std::env::set_var(BENCHMARK_ENV, "1");
+        }
+        assert!(benchmark_requested());
+        // Non-consuming: a second check still sees the request.
+        assert!(benchmark_requested());
+        assert!(take_benchmark_request());
+        unsafe {
+            std::env::remove_var(BENCHMARK_ENV);
+        }
+        assert!(!benchmark_requested());
     }
 
     #[test]

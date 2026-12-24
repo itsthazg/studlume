@@ -35,7 +35,17 @@ their sources and licenses in [`docs/ASSETS.md`](docs/ASSETS.md).
     and volumetric fog are disabled at every preset. Shadows use the
     single-tap `Hardware2x2` filter at every preset; shadow maps are capped
     at 1024 px with 1/1/2 cascades over 30/40/56 m (Low/Medium/High).
-- **Game UI**: deep-navy glass panels with warm amber accents, a top bar with
+- **Home page**: a Roblox-inspired Home between the splash/loading screens and
+  gameplay (`Boot -> Loading -> Home -> Playing`; benchmark launches skip
+  Home). It has an orange header with the splash wordmark, an offline status
+  pill, avatar and subtle confetti, a cream body with a left rail (`Trang chủ`
+  / `Khám phá` / `Hồ sơ`), a full-bleed featured world hero with `Chơi ngay`
+  and selectable Baseplate/Forest/Obby cards, a Discover page with a real
+  focusable search field that live-filters the world cards, and a local
+  profile/controls page with no fabricated stats. UI copy is Vietnamese; all
+  buttons use the engine's `Button`/`ActivateOnPress`/`Hovered` widget
+  patterns and the shared `style_buttons` treatment.
+- **In-game UI**: deep-navy glass panels with warm amber accents, a top bar with
   menu button, world title, player count, clock and smoothed 4 Hz FPS chip,
   a recent-lines chat box, a bottom dock with health bar and 4-slot hotbar,
   a non-interactive touch joystick/JUMP overlay, and a tabbed pause menu
@@ -61,9 +71,16 @@ their sources and licenses in [`docs/ASSETS.md`](docs/ASSETS.md).
 | Hotbar | Tap a slot | `1`–`4` (top row or numpad) |
 | Pause menu | Top-left menu button | `Esc` |
 | Switch world | Pause menu → **Worlds** tab | Pause menu → **Worlds** tab |
+| Home tabs / world / search | Tap sidebar tabs and world cards; tap **Chơi ngay** to play | Click sidebar tabs and world cards; type in the Discover search field |
 
 In the Obby, falling below the course respawns you at the last checkpoint
 reached. Flags turn from amber to green when their checkpoint is reached.
+
+On Home, choosing a world different from the currently loaded template swaps
+the world behind the fade; choosing the current template just fades straight
+into gameplay. The Discover search filters worlds by name, category, tagline
+and description (case-insensitive) and keeps the focused input alive while
+typing.
 
 ## Project layout
 
@@ -78,14 +95,16 @@ src/
   player/           Avatar/character model, physics body, movement, animation, health, respawn
   camera/           Third-person orbit camera, settings and SnapCamera
   input/            Unified PlayerInput; keyboard/mouse + touch gesture modules
-  loading/          Boot splash, loading screen and main menu flow
+  loading/          Boot splash and loading screen flow
+  home/             Roblox-inspired Home page: hero, world cards, Discover search, profile
   lighting/         Lighting resource, sun/moon, procedural sky, painted skybox,
                     fog, bloom, quality presets and day/night cycle
   templates/        Template registry, shared assets and switching;
                     baseplate.rs, flat_terrain.rs (Forest), obby.rs
   ui/               HUD (top bar, chat, health, hotbar), pause menu, touch
                     overlay and button styling/observers
-assets/             Fonts, skyboxes, textures, models, boot artwork (see docs/ASSETS.md)
+assets/             Fonts, skyboxes, textures, models, boot/Home artwork (see docs/ASSETS.md)
+tools/              Deterministic Home artwork generator (gen_home_assets.py)
 android/            Gradle project that packages libstudlume.so
 docs/               DECISIONS.md, ASSETS.md, GRAPHICS_OPTIMIZATION.md, MULTIPLAYER_EDITOR.md
 .github/workflows/  CI checks and the Android APK release build
@@ -116,15 +135,19 @@ The run takes about 2 min 23 s (keeping the screen awake) and writes
 `/storage/emulated/0/Android/data/dev.itsthazg.studlume/files/benchmark-results.log`
 (also copied into `rust-crash.log`). On desktop run
 `STUDLUME_BENCHMARK=1 cargo run --release`; result lines print to stdout.
+Benchmark launches skip the Home page (`Loading -> Playing`) and consume the
+trigger when `Playing` begins, so the timed run starts directly on Baseplate.
 
 System ordering in `Update` follows `GameSet`:
 `Input → Camera → Movement → Lighting → Ui`.
 
-## Boot splash and loading
+## Boot splash, loading and Home
 
-The app starts `Boot -> Loading -> Playing`: opening it goes straight
-through the animated splash and loading screen into the 3D world, with no
-button presses. The splash reproduces the Alight Motion scene
+The app starts `Boot -> Loading -> Home -> Playing`: opening it goes through
+the animated splash and loading screen to the Home page, where you choose a
+world and press `Chơi ngay` to fade into the 3D world. Benchmark launches
+skip Home and go `Loading -> Playing` directly. The splash reproduces the
+Alight Motion scene
 `SplashBootLoadingScreens` (`SBLS.xml`, 1080x2400, 2257 ms): a black fade
 reveals the particle background and SL monogram, the `StudLume` wordmark
 pops in at 375 ms with the XML scale/opacity keyframes and `ease-in-out`
@@ -143,10 +166,29 @@ The loading screen shows one pre-composed image, `loading_landscape.png`
 (2400x1080) or `loading_portrait.png` (1080x2400) chosen by window aspect,
 cover-fitted to the screen. Behind the artwork it waits for the active
 image's async load and a minimum display time, with a timeout so a failed
-asset never hangs startup, then fades to gameplay over black. The splash
-can be skipped with a tap, click, Space or Enter after `skip_after_secs`;
-it then hands over to loading with the white fade. Timings and splash
-layout live in `BootConfig` and `src/loading/mod.rs`.
+asset never hangs startup, then fades over black to Home (or to Playing for
+benchmark runs). The splash can be skipped with a tap, click, Space or Enter
+after `skip_after_secs`; it then hands over to loading with the white fade.
+Timings and splash layout live in `BootConfig` and `src/loading/mod.rs`.
+
+Home follows the supplied launcher-style layout: an orange header (`#FF9003`)
+with rounded bottom corners carrying the reused `splash_text.png` wordmark,
+an offline status pill, circular avatar and subtle confetti, above a cream
+body (`#FFFDF9`) with a left navigation rail (`Trang chủ` / `Khám phá` /
+`Hồ sơ`) and chunky ink-outlined cards. `Trang chủ` shows a full-bleed
+featured hero (cover-cropped world artwork, dark bottom scrim, category,
+tagline, description and `Chơi ngay`) alongside three selectable world
+cards. `Khám phá` has a real focusable search field (`TextInput` +
+`EditableText`) that live-filters the world cards by name, category,
+tagline and description and shows a Vietnamese empty state when nothing
+matches; only the result grid is rebuilt while typing, so the focused input
+is not disturbed. `Hồ sơ` shows a local creator card, the selected world,
+quick control hints and an offline note. Pressing `Chơi ngay` requests
+`LoadTemplate` only when the chosen world differs from `CurrentTemplate`,
+then fades to `Playing`; virtual time stays paused on Home. Home artwork is
+original project art under `assets/studlume/home/` generated by
+`python3 tools/gen_home_assets.py`. See `docs/DECISIONS.md` (v50) and
+`docs/ASSETS.md`.
 
 ## Building and testing
 

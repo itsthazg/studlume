@@ -1,8 +1,9 @@
-//! Splash, boot/loading screens and main menu flow.
+//! Splash, boot and loading screens.
 //!
-//! The startup flow is `Boot -> Loading -> Playing`: opening the app goes
-//! straight through the animated splash and loading screen into the 3D
-//! world with no button presses. The splash reproduces the Alight Motion
+//! The startup flow is `Boot -> Loading -> Home -> Playing`: opening the app
+//! goes through the animated splash and loading screen to the Home page,
+//! where the player picks a world and starts gameplay (benchmark launches skip
+//! Home and fade straight into `Playing`). The splash reproduces the Alight Motion
 //! scene `SplashBootLoadingScreens` (`SBLS.xml`, 1080x2400, 2257 ms): a
 //! short black fade reveals the full-bleed background and the SL monogram,
 //! the `StudLume` wordmark pops in at 375 ms with a scale/fade keyframe
@@ -20,10 +21,8 @@
 //! asynchronous loading artwork load through the asset server and a minimum
 //! display time. A failed or stuck asset load is abandoned after
 //! [`BootConfig::timeout_secs`] so startup always continues. Virtual time
-//! stays paused until `Playing`, when the HUD and gameplay start.
-//!
-//! A main-menu screen also exists (world picker and play button) but is no
-//! longer on the startup path. Tune timings through [`BootConfig`].
+//! stays paused on Boot, Loading and Home; entering `Playing` resumes it.
+//! Tune timings through [`BootConfig`].
 
 use bevy::{
     asset::LoadState,
@@ -32,15 +31,10 @@ use bevy::{
     prelude::*,
     time::{Real, Virtual},
     ui::widget::NodeImageMode,
-    ui_widgets::{Activate, ActivateOnPress, Button},
     window::PrimaryWindow,
 };
 
-use crate::{
-    AppState, GameSet,
-    templates::{CurrentTemplate, LoadTemplate, TemplateId, TemplateRegistry},
-    ui::{ButtonColors, ButtonSelected, text_node},
-};
+use crate::{AppState, GameSet};
 
 /// Full-bleed splash background (portrait source, 1080x2400; cover-fit).
 pub const SPLASH_BACKGROUND_PATH: &str = "studlume/splash_background.png";
@@ -168,16 +162,6 @@ struct LoadingRoot;
 struct LoadingBg;
 
 #[derive(Component, Debug)]
-struct MainMenuRoot;
-
-/// Main-menu button actions.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-enum MenuAction {
-    Play,
-    SelectWorld(TemplateId),
-}
-
-#[derive(Component, Debug)]
 struct FadeOverlay;
 
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -203,15 +187,41 @@ impl Default for FadeState {
     }
 }
 
+impl FadeState {
+    /// True when no fade is currently running.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.mode == FadeMode::Idle
+    }
+
+    /// State the running fade-out will enter, if any (used by tests).
+    #[cfg(test)]
+    pub(crate) fn pending_state(&self) -> Option<AppState> {
+        match self.mode {
+            FadeMode::Out { next, .. } => Some(next),
+            _ => None,
+        }
+    }
+}
+
 // Start an eased fade to black, then switch state (see [`update_fade`]).
-fn request_transition(fade: &mut FadeState, next: AppState) {
-    if fade.mode == FadeMode::Idle {
+pub(crate) fn request_transition(fade: &mut FadeState, next: AppState) {
+    if fade.is_idle() {
         crate::log_milestone(&format!("FADE OUT -> {next:?}"));
         fade.progress = 0.0;
         fade.mode = FadeMode::Out {
             next,
             color: Color::BLACK,
         };
+    }
+}
+
+/// State entered after the loading screen: the Home page for normal
+/// launches; benchmark requests skip Home and enter gameplay directly.
+pub fn post_loading_state(benchmark_requested: bool) -> AppState {
+    if benchmark_requested {
+        AppState::Playing
+    } else {
+        AppState::Home
     }
 }
 
@@ -497,7 +507,6 @@ impl Plugin for LoadingPlugin {
             .init_resource::<SplashAssets>()
             .init_resource::<FlowTimers>()
             .init_resource::<FadeState>()
-            .add_observer(on_menu_action)
             .add_systems(Startup, spawn_fade_overlay)
             .add_systems(
                 OnEnter(AppState::Boot),
@@ -507,7 +516,6 @@ impl Plugin for LoadingPlugin {
                 OnEnter(AppState::Loading),
                 (pause_virtual_time, begin_loading, spawn_loading_screen).chain(),
             )
-            .add_systems(OnEnter(AppState::MainMenu), spawn_main_menu)
             .add_systems(
                 OnEnter(AppState::Playing),
                 (resume_virtual_time, write_alive_marker),
@@ -955,211 +963,10 @@ fn update_loading(
         node.top = px(pos.y);
     }
 
-    if timers.loading_assets_done && elapsed >= config.min_loading_secs {
-        // No menu stop: fade straight into the 3D world.
-        request_transition(&mut fade, AppState::Playing);
-    }
-}
-
-fn spawn_main_menu(
-    mut commands: Commands,
-    registry: Res<TemplateRegistry>,
-    current: Res<CurrentTemplate>,
-) {
-    let worlds: Vec<(TemplateId, &'static str, bool)> = registry
-        .definitions()
-        .iter()
-        .map(|definition| (definition.id, definition.name, definition.id == current.0))
-        .collect();
-    commands
-        .spawn((
-            Name::new("Main Menu"),
-            MainMenuRoot,
-            DespawnOnExit(AppState::MainMenu),
-            GlobalZIndex(900),
-            Pickable::IGNORE,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.02, 0.03, 0.08, 0.72)),
-        ))
-        .with_children(|root| {
-            root.spawn((
-                Name::new("Menu Title"),
-                Pickable::IGNORE,
-                Node { ..default() },
-                children![text_node("StudLume", 44.0, Color::WHITE)],
-            ));
-            root.spawn((
-                Name::new("Menu Subtitle"),
-                Pickable::IGNORE,
-                Node {
-                    margin: UiRect::top(px(8)),
-                    ..default()
-                },
-                children![text_node(
-                    "Thế giới khối sáng tạo của bạn",
-                    16.0,
-                    Color::srgba(1.0, 1.0, 1.0, 0.75)
-                )],
-            ));
-            root.spawn(play_button());
-            root.spawn((
-                Name::new("World Picker Label"),
-                Pickable::IGNORE,
-                Node {
-                    margin: UiRect::top(px(20)),
-                    ..default()
-                },
-                children![text_node(
-                    "Chọn thế giới",
-                    13.0,
-                    Color::srgba(1.0, 1.0, 1.0, 0.7)
-                )],
-            ));
-            root.spawn((
-                Name::new("World Picker"),
-                Pickable::IGNORE,
-                Node {
-                    width: px(320),
-                    margin: UiRect::top(px(8)),
-                    flex_direction: FlexDirection::Row,
-                    column_gap: px(6),
-                    ..default()
-                },
-            ))
-            .with_children(|row| {
-                for (id, name, selected) in &worlds {
-                    spawn_world_button(row, *id, name, *selected);
-                }
-            });
-            root.spawn((
-                Name::new("Menu Hint"),
-                Pickable::IGNORE,
-                Node {
-                    margin: UiRect::top(px(18)),
-                    ..default()
-                },
-                children![text_node(
-                    "Di chuyển: cần trái / WASD • Nhảy: nút JUMP / Space",
-                    13.0,
-                    Color::srgba(1.0, 1.0, 1.0, 0.55)
-                )],
-            ));
-        });
-}
-
-/// World picker buttons: secondary look with a blue selected state (same
-/// treatment as the pause-menu world row).
-const WORLD_MENU_BUTTON: ButtonColors = ButtonColors::selectable(
-    Color::srgba(1.0, 1.0, 1.0, 0.08),
-    Color::srgba(1.0, 1.0, 1.0, 0.17),
-    Color::srgba(1.0, 1.0, 1.0, 0.25),
-    Color::srgba(0.16, 0.42, 0.82, 0.92),
-    Color::srgba(1.0, 1.0, 1.0, 0.10),
-    Color::srgba(1.0, 1.0, 1.0, 0.26),
-    Color::srgba(1.0, 1.0, 1.0, 0.34),
-    Color::srgb(0.48, 0.72, 1.0),
-);
-
-fn spawn_world_button(
-    row: &mut ChildSpawnerCommands,
-    id: TemplateId,
-    name: &'static str,
-    selected: bool,
-) {
-    let colors = WORLD_MENU_BUTTON;
-    let background = if selected {
-        colors.selected.unwrap_or(colors.normal)
-    } else {
-        colors.normal
-    };
-    let border = if selected {
-        colors.border_selected.unwrap_or(colors.border_normal)
-    } else {
-        colors.border_normal
-    };
-    let mut button = row.spawn((
-        Name::new(format!("Menu World Button - {name}")),
-        Button,
-        ActivateOnPress,
-        bevy::picking::hover::Hovered::default(),
-        MenuAction::SelectWorld(id),
-        colors,
-        Node {
-            flex_grow: 1.0,
-            flex_basis: px(0),
-            min_width: px(0),
-            height: px(38),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            padding: UiRect::horizontal(px(4)),
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(9)),
-            ..default()
-        },
-        BackgroundColor(background),
-        BorderColor::all(border),
-        children![text_node(name, 12.5, Color::WHITE)],
-    ));
-    if selected {
-        button.insert(ButtonSelected);
-    }
-}
-
-fn play_button() -> impl Bundle {
-    let colors = ButtonColors::simple(
-        Color::srgba(0.10, 0.55, 0.85, 0.95),
-        Color::srgba(0.16, 0.68, 1.0, 1.0),
-        Color::srgba(0.06, 0.42, 0.70, 1.0),
-        Color::srgba(1.0, 1.0, 1.0, 0.35),
-        Color::srgba(1.0, 1.0, 1.0, 0.55),
-        Color::srgba(1.0, 1.0, 1.0, 0.7),
-    );
-    (
-        Name::new("Play Button"),
-        Button,
-        ActivateOnPress,
-        bevy::picking::hover::Hovered::default(),
-        MenuAction::Play,
-        colors,
-        Node {
-            width: px(240),
-            height: px(54),
-            margin: UiRect::top(px(28)),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(14)),
-            ..default()
-        },
-        BackgroundColor(colors.normal),
-        BorderColor::all(colors.border_normal),
-        children![text_node("Vào game", 20.0, Color::WHITE)],
-    )
-}
-
-fn on_menu_action(
-    activate: On<Activate>,
-    actions: Query<&MenuAction>,
-    mut fade: ResMut<FadeState>,
-    mut load_requests: MessageWriter<LoadTemplate>,
-) {
-    let Ok(action) = actions.get(activate.entity) else {
-        return;
-    };
-    match *action {
-        MenuAction::Play => request_transition(&mut fade, AppState::Playing),
-        MenuAction::SelectWorld(id) => {
-            load_requests.write(LoadTemplate(id));
-            request_transition(&mut fade, AppState::Playing);
-        }
+    if timers.loading_assets_done && elapsed >= config.min_loading_secs && fade.is_idle() {
+        // Normal launches stop at the Home page; benchmark runs skip it.
+        let next = post_loading_state(crate::benchmark::benchmark_requested());
+        request_transition(&mut fade, next);
     }
 }
 
@@ -1378,6 +1185,25 @@ mod tests {
             world.entity(root).get::<Children>().map(Children::len),
             Some(1)
         );
+    }
+
+    #[test]
+    fn loading_ends_on_home_unless_a_benchmark_was_requested() {
+        assert_eq!(post_loading_state(false), AppState::Home);
+        assert_eq!(post_loading_state(true), AppState::Playing);
+    }
+
+    #[test]
+    fn request_transition_is_idle_gated_until_visited() {
+        let mut fade = FadeState::default();
+        assert!(fade.is_idle());
+        assert_eq!(fade.pending_state(), None);
+        request_transition(&mut fade, AppState::Home);
+        assert!(!fade.is_idle());
+        assert_eq!(fade.pending_state(), Some(AppState::Home));
+        // A second request while fading is ignored.
+        request_transition(&mut fade, AppState::Playing);
+        assert_eq!(fade.pending_state(), Some(AppState::Home));
     }
 
     #[test]

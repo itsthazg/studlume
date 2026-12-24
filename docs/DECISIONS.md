@@ -3,9 +3,11 @@
 Important engineering decisions for `studlume`.
 
 > Status note: entries are chronological. The current release is `v0.1.0`
-> (`versionCode 49`); the **v49** entry replaces the launcher icon source with
-> `/sdcard/project/icon.png` (superseding the v47 `icon_app.png` artwork), the
-> **v48** entry adds the SBLS.xml splash/loading flow, the **v47** entry
+> (`versionCode 50`); the **v50** entry adds the Roblox-inspired Home page
+> (`Boot -> Loading -> Home -> Playing`) and refreshes the launcher icons, the
+> **v49** entry replaces the launcher icon source with
+> `/sdcard/project/icon.png` (superseding the v47 `icon_app.png` artwork),
+> the **v48** entry adds the SBLS.xml splash/loading flow, the **v47** entry
 > supersedes the v44 debug-key release signing fallback, and the **v44** entry
 > supersedes earlier Android rendering and UI-palette statements listed there.
 > The early reference sections below are kept in sync with the current code.
@@ -24,8 +26,8 @@ Important engineering decisions for `studlume`.
 - No Mojang or other game files are bundled. Bundled assets are the Baloo 2
   font (five weights, OFL 1.1), painted royalty-free skyboxes, grass and
   baseplate textures, royalty-free/CC0 prop, nature and character models,
-  original boot artwork and project launcher icons. Every source, license and
-  processing step is inventoried in [`docs/ASSETS.md`](ASSETS.md).
+  original boot and Home artwork and project launcher icons. Every source,
+  license and processing step is inventoried in [`docs/ASSETS.md`](ASSETS.md).
 
 ## Units
 
@@ -191,7 +193,7 @@ Important engineering decisions for `studlume`.
   `Without<Player>` on its particle query).
   A successful compile does not catch this; systems are
   validated when the app initializes its schedules.
-- `AppState { Boot, Loading, MainMenu, Playing, Paused }` (default `Boot`)
+- `AppState { Boot, Loading, Home, Playing, Paused }` (default `Boot`)
   lives in `lib.rs`.
   - Esc toggles between `Playing` and `Paused`; the HUD top-left menu button
     opens the pause menu on touch devices.
@@ -964,6 +966,73 @@ Important engineering decisions for `studlume`.
     full-bleed artwork.
   - `docs/ASSETS.md` records `/sdcard/project/icon.png` as the icon source.
   - Release metadata bumps `versionCode` to 49 (`versionName 0.1.0`).
+- v50 Roblox-inspired Home page, Discover search and launcher icon refresh:
+  - **Startup flow** is now `Boot -> Loading -> Home -> Playing`.
+    `AppState::MainMenu` and the old main-menu code were removed; the
+    `Home` state and `HomePlugin` (`src/home/mod.rs`) are registered in
+    `src/lib.rs`. Benchmark launches still skip Home: `loading::update_loading`
+    calls `post_loading_state(benchmark::benchmark_requested())`, where the new
+    non-consuming `benchmark::benchmark_requested()` reads the environment
+    variable or Android trigger file without deleting it until entering
+    `Playing` consumes it through `take_benchmark_request()`.
+  - **Home layout** follows the user-supplied `/sdcard/project/template.png`:
+    an orange header (`#FF9003`, rounded bottom corners, subtle confetti)
+    carries the reused `splash_text.png` wordmark on the left and an offline
+    status pill plus circular avatar on the right; the cream body (`#FFFDF9`)
+    has a left nav rail (`Trang chủ` / `Khám phá` / `Hồ sơ`) whose active tab
+    is a yellow (`#FFE04E`) thick-ink card. Content cards use the chunky
+    ink-outlined paper/beige game-card look from the supplied
+    `homepage/gamecard.png` and `homepage/search.png` references. All buttons
+    are Bevy UI `Button` + `ActivateOnPress` + `Hovered` widgets styled by the
+    shared `ButtonColors` / `style_buttons` system.
+  - **Trang chủ**: a full-bleed featured hero card with the selected world's
+    artwork centre-cropped to cover (`HeroImage`, `cover_source_rect`,
+    `update_hero_crop` after `UiSystems::Layout`) behind a bottom dark scrim,
+    category/tagline/description and a `Chơi ngay` call to action, plus three
+    selectable world cards (Baseplate, Forest, Obby). Selecting a card updates
+    the hero and selection.
+  - **Khám phá**: a `search.png`-styled search bar with a real focusable
+    `bevy_ui_widgets::TextInput` + `EditableText` (`HomeSearchBar`,
+    `TextLayout::no_wrap()`, custom `TextCursorStyle`). Typing live-filters the
+    three larger world cards by case-insensitive substring over name,
+    category, tagline and description (`filtered_worlds`); only the result grid
+    (`HomeDiscoverResults`) is rebuilt, so the focused input (and Android
+    keyboard) survives filtering. An empty query keeps all worlds; no matches
+    show the Vietnamese empty-state card. `HomeSearchPlaceholder` toggles with
+    the query.
+  - **Hồ sơ**: a local creator profile card, the currently selected world,
+    quick control hints and an offline-play note (no fabricated currency or
+    player statistics).
+  - **Play action**: `on_home_action` handles `Activate` events. `OpenTab`
+    and `SelectWorld` update `HomeTab` / `HomeSelection`; `Play(id)` emits
+    `LoadTemplate(id)` only when `CurrentTemplate.0 != id`, then requests the
+    black fade to `AppState::Playing` when `FadeState` is idle (ignored while
+    a fade is running). `handle_load_template` still processes the message
+    during Home (world swap, respawn and camera snap happen behind the fade).
+    Virtual time stays paused on Home; entering `Playing` resumes it.
+    Opening Home resets the tab, selects `CurrentTemplate` and clears the
+    search query (`reset_home_state`, chained before `spawn_home`).
+  - **Artwork**: `tools/gen_home_assets.py` deterministically generates all
+    Home artwork into `assets/studlume/home/`: three 640x400 RGBA world
+    thumbnails/heroes, a 256x256 RGBA avatar and seven 64x64 white-on-
+    transparent icons (`icon_home`, `icon_compass`, `icon_profile`,
+    `icon_play`, `icon_check`, `icon_star`, `icon_search`), all original
+    project art under MIT OR Apache-2.0 (inventoried in `docs/ASSETS.md`).
+  - **Launcher icons**: all ten `mipmap-*/ic_launcher.png` and
+    `ic_launcher_round.png` resources were regenerated from the refreshed
+    `/sdcard/project/icon.png` (1024x1024 RGB PNG, SHA-256
+    `328bc0df1ab7558988b0a9e7d3b09242a933a9784a8bd6f6cab0bbd14f9ecdc9`),
+    Lanczos-downscaled to 48/72/96/144/192 px as RGB PNGs; square and round
+    copies remain identical full-bleed artwork.
+  - **Tests**: unit tests cover Home layout metrics, world copy matching
+    `TemplateRegistry`/`TemplateId`, bundled artwork formats, `cover_source_rect`
+    crops, Discover filtering/placeholder/result rebuild/empty state and input
+    survival, `HomeAction` tab/selection/Play gating (including no duplicate
+    `LoadTemplate` for the current template and idle-gated fades), Home state
+    reset, the Home/Playing loading destination, and the non-consuming
+    benchmark request check. Termux cannot link Bevy test binaries locally, so
+    they run in CI.
+  - Release metadata bumps `versionCode` to 50 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -981,20 +1050,21 @@ Important engineering decisions for `studlume`.
   from environment variables in `android/app/build.gradle`; no keystore is
   committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 49`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 50`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
 
-## Boot, loading and main menu
+## Boot, loading and Home
 
-- `AppState` gained `Boot` (default), `Loading` and `MainMenu` before
-  `Playing`. Startup goes `Boot -> Loading -> Playing` directly (2.257 s
-  XML splash plus at least 0.7 s loading, then fades into the world); the
-  `MainMenu` screen remains in code but is off the startup path. Virtual
-  time is paused outside `Playing`/`Paused` handling, so gameplay, physics
-  stepping and the day cycle stay frozen behind the boot/loading screens;
-  entering `Playing` resumes it.
+- `AppState` is `Boot` (default), `Loading`, `Home`, `Playing`, `Paused`.
+  Startup goes `Boot -> Loading -> Home -> Playing` (2.257 s XML splash plus
+  at least 0.7 s loading, then a fade into the Home page; the world is already
+  spawned behind Loading/Home). Benchmark launches (`studlume_benchmark` extra
+  or `STUDLUME_BENCHMARK=1`) skip Home and fade from `Loading` straight into
+  `Playing`. Virtual time is paused outside `Playing`/`Paused` handling, so
+  gameplay, physics stepping and the day cycle stay frozen behind the
+  boot/loading/Home screens; entering `Playing` resumes it.
 - The initial template spawn moved from `Startup` to
   `OnEnter(AppState::Loading)` and stays hidden behind the loading screen.
 - Boot/loading timers (boot start, loading start, cross-fade) use
@@ -1018,13 +1088,18 @@ Important engineering decisions for `studlume`.
   `NodeImageMode::Stretch` on the cover-sized node. It waits for real work:
   the active image's async asset load through the asset server (10 s timeout
   so a failed asset never hangs startup) and a 0.7 s minimum display time,
-  then cross-fades to gameplay over black. There is no loading bar, text,
-  skip hint or extra overlay.
+  then fades out over black to Home (or to Playing for benchmark launches).
+  There is no loading bar, text, skip hint or extra overlay.
 - Splash/loading artwork lives in `assets/studlume/` (`splash_background.png`,
   `splash_sl.png`, `splash_text.png`, `loading_landscape.png`,
   `loading_portrait.png`); the Gradle project packages the project-level
   `assets/` dir. Source files are the user-supplied `/sdcard/project/boot/`
   artwork, inventoried in `docs/ASSETS.md`.
-- The main menu has a world picker row (every `TemplateRegistry` entry,
-  current world highlighted); picking one loads that template and starts
-  play, exactly like the pause-menu world row.
+- Home (`src/home/mod.rs`, v50) replaces the old main menu: orange header
+  with the splash wordmark, offline pill and avatar; sidebar tabs `Trang chủ`
+  (hero + selectable world cards), `Khám phá` (search bar filtering world
+  cards) and `Hồ sơ` (local profile and control hints). `Chơi ngay` loads a
+  different selected world via `LoadTemplate` only when it differs from
+  `CurrentTemplate`, then fades to `Playing`; the current world just fades
+  straight into gameplay. Home artwork lives in `assets/studlume/home/`
+  (`docs/ASSETS.md`).

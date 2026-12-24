@@ -10,12 +10,14 @@
 //! - [`lighting`]: sun, sky, fog, bloom and day/night cycle
 //! - [`ui`]: Game HUD, pause menu and touch overlay
 //! - [`templates`]: template registry and world builders
-//! - [`loading`]: boot splash, loading screen and main menu flow
+//! - [`loading`]: boot splash and loading screen flow
+//! - [`home`]: Roblox-inspired Home page between loading and gameplay
 
 pub mod benchmark;
 pub mod camera;
 pub mod constants;
 pub mod fonts;
+pub mod home;
 pub mod input;
 pub mod lighting;
 pub mod loading;
@@ -37,14 +39,14 @@ use bevy_render::{
 use crate::constants::GRAVITY;
 
 /// Top-level application state. The app boots through the splash and
-/// loading screens straight into gameplay; gameplay pauses in
-/// [`AppState::Paused`]. (`MainMenu` is retained off the startup path.)
+/// loading screens to the Home page, then enters gameplay; gameplay pauses
+/// in [`AppState::Paused`]. Benchmark launches skip `Home`.
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
     #[default]
     Boot,
     Loading,
-    MainMenu,
+    Home,
     Playing,
     Paused,
 }
@@ -670,6 +672,7 @@ pub fn main() {
             input::InputPlugin,
             ui::UiPlugin,
             loading::LoadingPlugin,
+            home::HomePlugin,
             fonts::FontsPlugin,
         ))
         .add_systems(Startup, log_render_diagnostics)
