@@ -6,7 +6,7 @@ Security fixes are applied to the latest published release only.
 
 | Version | Status |
 | --- | --- |
-| `0.1.0` (current `main`, `versionCode 50`, arm64-v8a) | Supported |
+| `0.1.0` (current `main`, `versionCode 51`, arm64-v8a) | Supported |
 | Older builds (lower `versionCode`) | Not supported — update to the latest release |
 
 The installed `versionCode` is logged in `rust-crash.log` (`LAUNCHER`/`START`

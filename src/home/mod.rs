@@ -116,6 +116,9 @@ pub const HEADER_MAX_HEIGHT: f32 = 88.0;
 /// Below either bound of this width/height the compact layout is used.
 pub const COMPACT_MAX_HEIGHT: f32 = 520.0;
 pub const COMPACT_MAX_WIDTH: f32 = 1000.0;
+/// Portrait windows use their narrower width as the phone gate, so the
+/// 1080x2400 Android portrait template still selects compact metrics.
+pub const PORTRAIT_COMPACT_MAX_WIDTH: f32 = 1200.0;
 
 /// Handles of the Home header, thumbnails, avatar and icons, loaded while the
 /// plugin is built (the asset server is already available by then).
@@ -287,11 +290,14 @@ pub struct HomeSearch(pub String);
 
 /// Bookkeeping of which `(tab, selected world, search query)` the body
 /// currently shows so systems rebuild only after an actual change.
-#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
 struct HomeViewState {
     tab: Option<HomeTab>,
     selected: Option<TemplateId>,
     search: Option<String>,
+    /// Window size the current tree was built for; a change (the Android
+    /// orientation switch into/out of portrait Home) rebuilds the tree.
+    last_window_size: Option<Vec2>,
 }
 
 /// Root marker for the full-screen Home page.
@@ -322,11 +328,14 @@ struct HomeSearchPlaceholder;
 struct HomeDiscoverResults;
 
 /// Responsive logical-pixel metrics derived once at spawn from the window
-/// size. Compact layout covers landscape phones (~873x393 logical); regular
-/// layout covers tablets and desktop windows (e.g. 1280x720).
+/// size. Compact layout covers phones (~873x393 landscape / ~393x873
+/// portrait logical); regular layout covers tablets and desktop windows
+/// (e.g. 1280x720). Portrait windows stack the nav rail above the content
+/// and the page rows vertically.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HomeLayout {
     pub compact: bool,
+    pub portrait: bool,
     pub header_height: f32,
     pub header_radius: f32,
     pub header_pad_x: f32,
@@ -354,7 +363,12 @@ impl HomeLayout {
 /// Compute the Home layout metrics for a window of `window_size` logical
 /// pixels.
 pub fn home_layout(window_size: Vec2) -> HomeLayout {
-    let compact = window_size.y < COMPACT_MAX_HEIGHT || window_size.x < COMPACT_MAX_WIDTH;
+    let portrait = window_size.y > window_size.x;
+    let compact = if portrait {
+        window_size.x < PORTRAIT_COMPACT_MAX_WIDTH
+    } else {
+        window_size.y < COMPACT_MAX_HEIGHT || window_size.x < COMPACT_MAX_WIDTH
+    };
     let header_height =
         (window_size.y * HEADER_HEIGHT_FRACTION).clamp(HEADER_MIN_HEIGHT, HEADER_MAX_HEIGHT);
     let header_radius = (header_height * 0.26).clamp(14.0, 22.0);
@@ -373,6 +387,7 @@ pub fn home_layout(window_size: Vec2) -> HomeLayout {
     let strip_height = if compact { 18.0 } else { 26.0 };
     HomeLayout {
         compact,
+        portrait,
         header_height,
         header_radius,
         header_pad_x,
@@ -572,10 +587,36 @@ fn spawn_home(
     search: Res<HomeSearch>,
     mut view: ResMut<HomeViewState>,
 ) {
-    let layout = home_layout(window_size(&windows));
-    let active_tab = *tab;
-    let selected = selection.0;
-    crate::log_milestone(&format!("HOME spawn tab={active_tab:?} world={selected:?}"));
+    let size = window_size(&windows);
+    spawn_home_tree(
+        &mut commands,
+        &assets,
+        size,
+        *tab,
+        selection.0,
+        &search,
+        &mut view,
+    );
+}
+
+/// Spawn the whole Home tree (header + body) for one window size. Used on
+/// entry and again when the window resizes while on Home (for example the
+/// Android orientation switch into portrait).
+#[allow(clippy::too_many_arguments)]
+fn spawn_home_tree(
+    commands: &mut Commands,
+    assets: &HomeAssets,
+    size: Vec2,
+    active_tab: HomeTab,
+    selected: TemplateId,
+    search: &HomeSearch,
+    view: &mut HomeViewState,
+) {
+    let layout = home_layout(size);
+    crate::log_milestone(&format!(
+        "HOME spawn tab={active_tab:?} world={selected:?} size={:.0}x{:.0}",
+        size.x, size.y
+    ));
     commands
         .spawn((
             Name::new("Home Page"),
@@ -593,7 +634,7 @@ fn spawn_home(
             BackgroundColor(HOME_BACKGROUND),
         ))
         .with_children(|root| {
-            spawn_header(root, &assets, &layout);
+            spawn_header(root, assets, &layout);
             root.spawn((
                 Name::new("Home Body"),
                 HomeBodyRoot,
@@ -602,23 +643,40 @@ fn spawn_home(
                     width: percent(100),
                     flex_grow: 1.0,
                     min_height: px(0),
-                    flex_direction: FlexDirection::Row,
+                    // Portrait stacks the horizontal nav rail above the
+                    // page; landscape keeps the side rail.
+                    flex_direction: if layout.portrait {
+                        FlexDirection::Column
+                    } else {
+                        FlexDirection::Row
+                    },
                     padding: UiRect::all(px(layout.body_pad)),
                     column_gap: px(layout.body_gap),
+                    row_gap: px(layout.body_gap),
                     ..default()
                 },
             ))
             .with_children(|body| {
-                spawn_body_children(body, &assets, &layout, active_tab, selected, &search.0);
+                spawn_body_children(body, assets, &layout, active_tab, selected, &search.0);
             });
         });
     view.tab = Some(active_tab);
     view.selected = Some(selected);
     view.search = Some(search.0.clone());
+    view.last_window_size = Some(size);
+}
+
+/// True when the window moved by more than a logical pixel (rotation
+/// settles on an exact size; the tolerance only absorbs jitter).
+fn home_window_resized(previous: Vec2, current: Vec2) -> bool {
+    (previous - current).abs().max_element() > 1.0
 }
 
 /// Rebuild the sidebar + page content when the active tab or selected world
-/// changed (resource updates come from button observers or tests).
+/// changed (resource updates come from button observers or tests), and
+/// rebuild the whole tree (header included) when the window resized while
+/// on Home — the Android orientation switch into portrait arrives exactly
+/// that way.
 #[allow(clippy::too_many_arguments)]
 fn refresh_home_body(
     mut commands: Commands,
@@ -629,14 +687,32 @@ fn refresh_home_body(
     search: Res<HomeSearch>,
     mut view: ResMut<HomeViewState>,
     body: Query<Entity, With<HomeBodyRoot>>,
+    roots: Query<Entity, With<HomeRoot>>,
 ) {
-    if view.tab == Some(*tab) && view.selected == Some(selection.0) {
+    let size = window_size(&windows);
+    let resized = view
+        .last_window_size
+        .is_some_and(|last| home_window_resized(last, size));
+    if view.tab == Some(*tab) && view.selected == Some(selection.0) && !resized {
+        return;
+    }
+    if resized && let Ok(root) = roots.single() {
+        commands.entity(root).despawn();
+        spawn_home_tree(
+            &mut commands,
+            &assets,
+            size,
+            *tab,
+            selection.0,
+            &search,
+            &mut view,
+        );
         return;
     }
     let Ok(body) = body.single() else {
         return;
     };
-    let layout = home_layout(window_size(&windows));
+    let layout = home_layout(size);
     commands.entity(body).despawn_related::<Children>();
     commands.entity(body).with_children(|body| {
         spawn_body_children(body, &assets, &layout, *tab, selection.0, &search.0);
@@ -644,6 +720,7 @@ fn refresh_home_body(
     view.tab = Some(*tab);
     view.selected = Some(selection.0);
     view.search = Some(search.0.clone());
+    view.last_window_size = Some(size);
 }
 
 /// Copy text typed into the Discover search input into [`HomeSearch`] and
@@ -947,6 +1024,7 @@ fn spawn_body_children(
         Node {
             flex_grow: 1.0,
             min_width: px(0),
+            min_height: px(0),
             flex_direction: FlexDirection::Column,
             row_gap: px(layout.gap),
             ..default()
@@ -966,16 +1044,28 @@ fn spawn_nav_rail(
     active: HomeTab,
 ) {
     let compact = layout.compact;
+    let gap = if compact { 6.0 } else { 10.0 };
     parent
         .spawn((
             Name::new("Home Nav Rail"),
             Pickable::IGNORE,
             Node {
-                width: px(layout.nav_width),
+                // Portrait: a horizontal tab bar above the content.
+                // Landscape: the vertical side rail.
+                width: if layout.portrait {
+                    percent(100)
+                } else {
+                    px(layout.nav_width)
+                },
                 flex_shrink: 0.0,
-                flex_direction: FlexDirection::Column,
+                flex_direction: if layout.portrait {
+                    FlexDirection::Row
+                } else {
+                    FlexDirection::Column
+                },
                 align_items: AlignItems::Stretch,
-                row_gap: px(if compact { 6.0 } else { 10.0 }),
+                column_gap: px(gap),
+                row_gap: px(gap),
                 ..default()
             },
         ))
@@ -1015,8 +1105,19 @@ fn spawn_nav_button(
         HomeAction::OpenTab(tab),
         colors,
         Node {
-            width: percent(100),
-            height: px(if compact { 58.0 } else { 76.0 }),
+            // Portrait tab bar: three equal-width tabs in a row.
+            width: if layout.portrait {
+                Val::Auto
+            } else {
+                percent(100)
+            },
+            flex_grow: if layout.portrait { 1.0 } else { 0.0 },
+            flex_basis: if layout.portrait { px(0) } else { Val::Auto },
+            height: px(if compact {
+                if layout.portrait { 52.0 } else { 58.0 }
+            } else {
+                76.0
+            }),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
@@ -1094,8 +1195,14 @@ fn spawn_home_page(
             width: percent(100),
             flex_grow: 1.0,
             min_height: px(0),
-            flex_direction: FlexDirection::Row,
+            // Portrait stacks the hero above the selectable world cards.
+            flex_direction: if layout.portrait {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            },
             column_gap: px(layout.gap),
+            row_gap: px(layout.gap),
             ..default()
         },
     ))
@@ -1202,9 +1309,15 @@ fn spawn_hero(
             Name::new(format!("Featured World - {}", info.name)),
             Pickable::IGNORE,
             Node {
-                flex_grow: 1.0,
+                // Portrait: slightly taller share above the world cards.
+                flex_grow: if layout.portrait { 1.25 } else { 1.0 },
                 min_width: px(0),
-                height: percent(100),
+                min_height: px(0),
+                height: if layout.portrait {
+                    Val::Auto
+                } else {
+                    percent(100)
+                },
                 flex_direction: FlexDirection::Column,
                 row_gap: px(frame_gap),
                 padding: UiRect::all(px(frame_gap)),
@@ -1366,7 +1479,16 @@ fn spawn_world_list(
             Name::new("World Selector"),
             Pickable::IGNORE,
             Node {
-                width: px(layout.card_column_width),
+                // Portrait: full-width stack under the hero, cards share
+                // the remaining height. Landscape: fixed side column.
+                width: if layout.portrait {
+                    percent(100)
+                } else {
+                    px(layout.card_column_width)
+                },
+                flex_grow: if layout.portrait { 1.0 } else { 0.0 },
+                flex_basis: if layout.portrait { px(0) } else { Val::Auto },
+                min_height: px(0),
                 flex_shrink: 0.0,
                 flex_direction: FlexDirection::Column,
                 row_gap: px(if layout.compact { 6.0 } else { 12.0 }),
@@ -1538,9 +1660,15 @@ fn spawn_discover_page(
             width: percent(100),
             flex_grow: 1.0,
             min_height: px(0),
-            flex_direction: FlexDirection::Row,
+            // Portrait stacks the result cards vertically under the search.
+            flex_direction: if layout.portrait {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            },
             justify_content: JustifyContent::Center,
             column_gap: px(layout.gap),
+            row_gap: px(layout.gap),
             ..default()
         },
     ))
@@ -1732,9 +1860,23 @@ fn spawn_discover_card(
         Node {
             flex_grow: 1.0,
             flex_basis: px(0),
-            max_width: px(if compact { 340.0 } else { 480.0 }),
+            max_width: if layout.portrait {
+                percent(100)
+            } else {
+                px(if compact { 340.0 } else { 480.0 })
+            },
             min_width: px(0),
-            height: percent(100),
+            min_height: px(0),
+            width: if layout.portrait {
+                percent(100)
+            } else {
+                Val::Auto
+            },
+            height: if layout.portrait {
+                Val::Auto
+            } else {
+                percent(100)
+            },
             flex_direction: FlexDirection::Column,
             row_gap: px(frame_gap),
             padding: UiRect::all(px(frame_gap)),
@@ -1771,10 +1913,16 @@ fn spawn_discover_card(
                     Name::new("Discover Artwork"),
                     Pickable::IGNORE,
                     Node {
-                        width: percent(if compact { 88.0 } else { 100.0 }),
+                        // Portrait cards stack, so the artwork is a small
+                        // fixed thumb instead of filling the card width.
+                        width: if layout.portrait {
+                            px(132.0)
+                        } else {
+                            percent(if compact { 88.0 } else { 100.0 })
+                        },
                         aspect_ratio: Some(THUMBNAIL_ASPECT),
                         align_self: AlignSelf::Center,
-                        flex_shrink: 0.0,
+                        flex_shrink: if layout.portrait { 1.0 } else { 0.0 },
                         border: UiRect::all(px(inner_border_width)),
                         border_radius: BorderRadius::all(px(if compact { 9.0 } else { 14.0 })),
                         ..default()
@@ -1883,8 +2031,14 @@ fn spawn_profile_page(
             width: percent(100),
             flex_grow: 1.0,
             min_height: px(0),
-            flex_direction: FlexDirection::Row,
+            // Portrait stacks the profile card above the info column.
+            flex_direction: if layout.portrait {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            },
             column_gap: px(layout.gap),
+            row_gap: px(layout.gap),
             ..default()
         },
     ))
@@ -1909,8 +2063,12 @@ fn spawn_profile_card(
         Name::new("Profile Card"),
         Pickable::IGNORE,
         Node {
-            width: percent(36.0),
-            max_width: px(340.0),
+            width: if layout.portrait {
+                percent(100)
+            } else {
+                percent(36.0)
+            },
+            max_width: px(if layout.portrait { 480.0 } else { 340.0 }),
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
@@ -2364,6 +2522,30 @@ mod tests {
         let huge = home_layout(Vec2::new(2560.0, 1600.0));
         assert!(!huge.compact);
         assert!(huge.header_height <= HEADER_MAX_HEIGHT);
+
+        // Android Home uses the portrait template size. It gets a dedicated
+        // portrait metric (nav above content, no fixed landscape side rail).
+        let portrait = home_layout(Vec2::new(1080.0, 2400.0));
+        assert!(portrait.portrait);
+        assert!(portrait.compact);
+        assert!(portrait.header_height >= HEADER_MIN_HEIGHT);
+        assert!(portrait.header_height <= HEADER_MAX_HEIGHT);
+        assert!((portrait.logo_width() / portrait.logo_height - WORDMARK_ASPECT).abs() < 1e-5);
+
+        let squat_portrait = home_layout(Vec2::new(393.0, 873.0));
+        assert!(squat_portrait.portrait);
+        assert!(squat_portrait.compact);
+
+        // Orientation changes rebuild layout instead of reusing the old
+        // landscape metrics. This is a pure, deterministic resize gate.
+        assert!(home_window_resized(
+            Vec2::new(873.0, 393.0),
+            Vec2::new(393.0, 873.0)
+        ));
+        assert!(!home_window_resized(
+            Vec2::new(393.0, 873.0),
+            Vec2::new(393.5, 873.0)
+        ));
     }
 
     #[test]

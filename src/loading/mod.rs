@@ -54,6 +54,14 @@ pub const SPLASH_DURATION_SECS: f32 = SPLASH_DURATION_MS / 1000.0;
 /// Maximum time to wait for the splash textures before starting the
 /// timeline anyway (so startup never hangs on a bad asset).
 const SPLASH_ASSET_WAIT_SECS: f32 = 1.0;
+/// Largest slice of one frame's real delta that a screen timeline may
+/// consume. The first Android frames can take seconds (surface creation,
+/// pipeline/shader compilation), during which wall-clock `Time<Real>`
+/// elapsed jumps straight past the splash/loading durations and the
+/// screens are skipped before a single frame presents. Accumulating the
+/// capped step instead guarantees each screen visibly plays over many
+/// presented frames however slow startup gets.
+const MAX_TIMELINE_STEP_SECS: f32 = 0.1;
 
 /// Splash background size in the XML canvas (1080x2400).
 const XML_BACKGROUND_SIZE: Vec2 = Vec2::new(1080.0, 2400.0);
@@ -225,13 +233,42 @@ pub fn post_loading_state(benchmark_requested: bool) -> AppState {
     }
 }
 
-/// Live bookkeeping for the boot/loading flow.
+/// Live bookkeeping for the boot/loading flow. Elapsed values are
+/// accumulated frame steps (see [`MAX_TIMELINE_STEP_SECS`]) rather than
+/// wall-clock reads, except `loading_wall_secs`, which only drives the
+/// stuck-asset timeout.
 #[derive(Resource, Debug, Default)]
 pub struct FlowTimers {
-    boot_entered: f32,
-    boot_started: Option<f32>,
-    loading_started: f32,
+    boot_wait_secs: f32,
+    boot_started: bool,
+    boot_elapsed_secs: f32,
+    // `OnEnter` runs in the same frame before `Update`; skip that frame's
+    // delta so the first update starts the timeline at exactly 0 like the
+    // previous `Time<Real>::elapsed()` differences did.
+    boot_first_update: bool,
+    loading_elapsed_secs: f32,
+    loading_wall_secs: f32,
+    loading_first_update: bool,
     loading_assets_done: bool,
+}
+
+/// Sanitize a frame delta and cap the slice a timeline may consume from
+/// it (see [`MAX_TIMELINE_STEP_SECS`]).
+pub(crate) fn capped_timeline_step(delta_secs: f32) -> f32 {
+    if delta_secs.is_finite() {
+        delta_secs.clamp(0.0, MAX_TIMELINE_STEP_SECS)
+    } else {
+        0.0
+    }
+}
+
+/// Sanitize a frame delta for wall-clock style accumulation (timeouts).
+fn raw_timeline_step(delta_secs: f32) -> f32 {
+    if delta_secs.is_finite() {
+        delta_secs.max(0.0)
+    } else {
+        0.0
+    }
 }
 
 /// Ease-out cubic: fast start, gentle settle.
@@ -581,7 +618,9 @@ fn update_fade(
     mut next_state: ResMut<NextState<AppState>>,
     mut overlay: Query<&mut BackgroundColor, With<FadeOverlay>>,
 ) {
-    let dt = time.delta_secs();
+    // Capped like the screen timelines: a multi-second first frame must
+    // not complete a whole fade before anything was presented.
+    let dt = capped_timeline_step(time.delta_secs());
     let step = dt / config.fade_secs.max(0.01);
     let color = match fade.mode {
         FadeMode::Idle => Color::srgba(0.0, 0.0, 0.0, 0.0),
@@ -612,10 +651,12 @@ fn update_fade(
     }
 }
 
-fn begin_boot(time: Res<Time<Real>>, mut timers: ResMut<FlowTimers>) {
+fn begin_boot(mut timers: ResMut<FlowTimers>) {
     crate::log_milestone("STATE Boot");
-    timers.boot_entered = time.elapsed().as_secs_f32();
-    timers.boot_started = None;
+    timers.boot_wait_secs = 0.0;
+    timers.boot_started = false;
+    timers.boot_elapsed_secs = 0.0;
+    timers.boot_first_update = true;
 }
 
 fn splash_asset_ready(asset_server: &AssetServer, handle: &Handle<Image>) -> bool {
@@ -759,27 +800,43 @@ fn update_boot(
         Option<&mut BackgroundColor>,
     )>,
 ) {
-    let now = time.elapsed().as_secs_f32();
+    let step = capped_timeline_step(time.delta_secs());
+    let raw_step = raw_timeline_step(time.delta_secs());
+    let first_update = std::mem::take(&mut timers.boot_first_update);
 
     // Wait briefly for the splash textures so the timeline never starts on
     // blank layers; fall through after SPLASH_ASSET_WAIT_SECS regardless.
-    if timers.boot_started.is_none() {
+    // The wait itself uses the raw delta (a slow first frame may legitimately
+    // exhaust it), but the animation timeline below only ever consumes the
+    // capped step, so a huge first-frame delta cannot skip the splash.
+    let mut started_now = false;
+    if !timers.boot_started {
+        if !first_update {
+            timers.boot_wait_secs += raw_step;
+        }
         let ready = splash_asset_ready(&asset_server, &assets.background)
             && splash_asset_ready(&asset_server, &assets.monogram)
             && splash_asset_ready(&asset_server, &assets.wordmark);
-        let waited = (now - timers.boot_entered).max(0.0);
+        let waited = timers.boot_wait_secs;
         if ready || waited >= SPLASH_ASSET_WAIT_SECS {
-            timers.boot_started = Some(now);
+            timers.boot_started = true;
+            timers.boot_elapsed_secs = 0.0;
+            started_now = true;
             crate::log_milestone(&format!(
                 "SPLASH start waited_ms={:.0} assets_ready={ready}",
                 waited * 1000.0
             ));
         }
     }
-    let Some(started) = timers.boot_started else {
+    if !timers.boot_started {
         return;
-    };
-    let elapsed = (now - started).max(0.0);
+    }
+    // Present frame 0 of the XML timeline on the frame the splash starts;
+    // subsequent frames advance by the capped step.
+    if !started_now && !first_update {
+        timers.boot_elapsed_secs += step;
+    }
+    let elapsed = timers.boot_elapsed_secs;
 
     let skipped = elapsed >= config.skip_after_secs
         && (mouse.just_pressed(MouseButton::Left)
@@ -870,9 +927,11 @@ fn update_boot(
     }
 }
 
-fn begin_loading(time: Res<Time<Real>>, mut timers: ResMut<FlowTimers>) {
+fn begin_loading(mut timers: ResMut<FlowTimers>) {
     crate::log_milestone("STATE Loading");
-    timers.loading_started = time.elapsed().as_secs_f32();
+    timers.loading_elapsed_secs = 0.0;
+    timers.loading_wall_secs = 0.0;
+    timers.loading_first_update = true;
     timers.loading_assets_done = false;
 }
 
@@ -925,8 +984,14 @@ fn update_loading(
     window: Query<&Window, With<PrimaryWindow>>,
     mut bg: Query<(&mut Node, &mut ImageNode), With<LoadingBg>>,
 ) {
-    let now = time.elapsed().as_secs_f32();
-    let elapsed = (now - timers.loading_started).max(0.0);
+    // Display time accumulates capped frame steps (a slow first frame in
+    // Loading cannot satisfy the minimum before anything presented); the
+    // wall accumulation only drives the stuck-asset timeout below.
+    if !std::mem::take(&mut timers.loading_first_update) {
+        timers.loading_elapsed_secs += capped_timeline_step(time.delta_secs());
+        timers.loading_wall_secs += raw_timeline_step(time.delta_secs());
+    }
+    let elapsed = timers.loading_elapsed_secs;
     let window_size = window
         .single()
         .ok()
@@ -944,7 +1009,7 @@ fn update_loading(
             LoadState::Loaded | LoadState::Failed(_) => timers.loading_assets_done = true,
             LoadState::NotLoaded | LoadState::Loading => {}
         }
-        if !timers.loading_assets_done && elapsed >= config.timeout_secs {
+        if !timers.loading_assets_done && timers.loading_wall_secs >= config.timeout_secs {
             timers.loading_assets_done = true;
         }
     }
@@ -1204,6 +1269,28 @@ mod tests {
         // A second request while fading is ignored.
         request_transition(&mut fade, AppState::Playing);
         assert_eq!(fade.pending_state(), Some(AppState::Home));
+    }
+
+    #[test]
+    fn timeline_steps_are_capped_so_slow_first_frames_cannot_skip_screens() {
+        // A single multi-second first frame (surface/pipeline setup) may
+        // consume at most one small step of any screen timeline.
+        assert_eq!(capped_timeline_step(5.0), MAX_TIMELINE_STEP_SECS);
+        assert_eq!(capped_timeline_step(0.016), 0.016);
+        assert_eq!(capped_timeline_step(-1.0), 0.0);
+        assert_eq!(capped_timeline_step(f32::NAN), 0.0);
+        assert_eq!(capped_timeline_step(f32::INFINITY), 0.0);
+
+        // Even if every frame took 5 s of wall time, the 2.257 s splash
+        // still plays over many presented frames instead of finishing on
+        // the first one.
+        let mut elapsed = 0.0;
+        for _ in 0..22 {
+            elapsed += capped_timeline_step(5.0);
+        }
+        assert!(elapsed < SPLASH_DURATION_SECS, "elapsed={elapsed}");
+        elapsed += capped_timeline_step(5.0);
+        assert!(elapsed >= SPLASH_DURATION_SECS, "elapsed={elapsed}");
     }
 
     #[test]

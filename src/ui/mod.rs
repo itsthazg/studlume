@@ -9,8 +9,10 @@
 //!
 //! Visual language: deep-navy glass panels with warm amber accents. Surfaces
 //! use linear gradients, soft shadows, warm-tinted borders and generous radii;
-//! interactive controls add an outline glow and a small scale response on
-//! hover, selection and press.
+//! interactive controls add an outline glow on hover and selection. They
+//! deliberately never use `UiTransform.scale`: scaling a text-bearing node
+//! corrupts glyph rendering in Bevy 0.20.1, so press/hover feedback is
+//! colour-only.
 //!
 //! Buttons are headless [`Button`] widgets from the engine's UI crate. An
 //! [`Activate`] observer updates resources and state, while visuals use
@@ -102,19 +104,6 @@ pub(crate) fn surface_shadow(alpha: f32, y: f32, blur: f32) -> BoxShadow {
         px(0),
         px(blur),
     )
-}
-
-/// Tactile scale for an interactive button from its current state.
-pub(crate) fn button_scale(pressed: bool, selected: bool, hovered: bool) -> Vec2 {
-    if pressed {
-        Vec2::splat(0.96)
-    } else if selected {
-        Vec2::splat(1.03)
-    } else if hovered {
-        Vec2::splat(1.02)
-    } else {
-        Vec2::ONE
-    }
 }
 
 /// Bundle of text components for labels that never intercept pointer picking.
@@ -581,7 +570,6 @@ fn style_buttons(
             Option<Ref<ButtonSelected>>,
             &mut BackgroundColor,
             &mut BorderColor,
-            &mut UiTransform,
             Option<&mut Outline>,
         ),
         With<Button>,
@@ -592,17 +580,8 @@ fn style_buttons(
     let just_unpressed: HashSet<Entity> = removed_pressed.read().collect();
     let just_unselected: HashSet<Entity> = removed_selected.read().collect();
 
-    for (
-        entity,
-        colors,
-        hovered,
-        pressed,
-        selected,
-        mut background,
-        mut border,
-        mut transform,
-        outline,
-    ) in &mut buttons
+    for (entity, colors, hovered, pressed, selected, mut background, mut border, outline) in
+        &mut buttons
     {
         let changed = hovered.is_changed()
             || pressed.as_ref().is_some_and(Ref::is_changed)
@@ -637,12 +616,10 @@ fn style_buttons(
             *border = BorderColor::all(new_border);
         }
 
-        // Tactile feedback: hover lifts a touch, selection stays raised and a
-        // press dips the control.
-        let scale = button_scale(is_pressed, is_selected, is_hovered);
-        if transform.scale != scale {
-            transform.scale = scale;
-        }
+        // No `UiTransform.scale` here: these buttons carry text and icon
+        // children, and scaling the parent corrupts their glyph rendering
+        // on Bevy 0.20.1. Colour, border and the outline below are the
+        // whole press/hover/selected feedback.
 
         // Hovered and selected controls get a soft amber outline glow. Buttons
         // without an `Outline` (older screens) keep their plain state colors.
@@ -730,17 +707,61 @@ mod tests {
     }
 
     #[test]
-    fn button_scale_orders_interaction_states() {
-        let idle = button_scale(false, false, false);
-        let hovered = button_scale(false, false, true);
-        let selected = button_scale(false, true, false);
-        let pressed = button_scale(true, true, true);
-        assert_eq!(idle, Vec2::ONE);
-        assert!(hovered.x > idle.x);
-        assert!(selected.x > hovered.x);
-        assert!(pressed.x < 1.0 && pressed.y < 1.0);
-        // Selection wins over hover once the pointer is on the control.
-        assert_eq!(button_scale(false, true, true), selected);
+    fn style_buttons_changes_colours_without_scaling_text_nodes() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let normal = Color::srgb(0.10, 0.10, 0.10);
+        let hovered = Color::srgb(0.20, 0.20, 0.20);
+        let pressed_color = Color::srgb(0.30, 0.30, 0.30);
+        let mut world = World::new();
+        let button = world
+            .spawn((
+                Button,
+                Hovered(false),
+                ButtonColors::simple(
+                    normal,
+                    hovered,
+                    pressed_color,
+                    Color::BLACK,
+                    Color::WHITE,
+                    Color::srgb(0.50, 0.50, 0.50),
+                ),
+                BackgroundColor(normal),
+                BorderColor::all(Color::BLACK),
+                UiTransform::default(),
+                Outline::new(px(2), px(1), Color::NONE),
+            ))
+            .id();
+
+        world
+            .run_system_once(style_buttons)
+            .expect("style_buttons should run at idle");
+        assert_eq!(
+            world.get::<UiTransform>(button).expect("transform").scale,
+            Vec2::ONE
+        );
+        assert_eq!(
+            world.get::<BackgroundColor>(button).expect("background").0,
+            normal
+        );
+
+        // Hover and press still restyle the button, but the node (and with
+        // it the text child) must never be scaled.
+        world
+            .entity_mut(button)
+            .insert(Hovered(true))
+            .insert(Pressed);
+        world
+            .run_system_once(style_buttons)
+            .expect("style_buttons should run while pressed");
+        assert_eq!(
+            world.get::<BackgroundColor>(button).expect("background").0,
+            pressed_color
+        );
+        assert_eq!(
+            world.get::<UiTransform>(button).expect("transform").scale,
+            Vec2::ONE
+        );
     }
 
     #[test]

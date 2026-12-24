@@ -125,14 +125,15 @@ environment (no adb and no Redmi Note 12S attached). On the target Redmi Note
   the patched shaders compiled and rendered on the target GPU.
 
 This check must be signed off from target-device logs before UI/visual tuning
-is considered validated; v50 remains pending that run (v50 adds the Home page
-but benchmark launches skip Home, and v49 only changes the launcher icon and
-v48 only the splash/loading screens, so the P0 graphics baseline is
-unaffected).
+is considered validated; v51 remains pending that run (v51 only changes the
+boot/loading timeline stepping, orientation requests, Home portrait layout,
+UI button feedback and diagnostics; v50 added the Home page that benchmark
+launches skip, and v49/v48 only changed the launcher icon and splash/loading
+screens, so the P0 graphics baseline is unaffected).
 
 ### Target-device results
 
-_Pending: install the v50 release APK, run the trigger command above, and copy
+_Pending: install the v51 release APK, run the trigger command above, and copy
 `benchmark-results.log` back to `/sdcard/project/`._
 
 | Scenario | Avg FPS | 1% low FPS | p99 ms | Max ms | Δ avg vs baseline |

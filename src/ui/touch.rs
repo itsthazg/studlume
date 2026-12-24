@@ -136,7 +136,7 @@ pub(super) fn update_touch_overlay(
         Query<&mut Node, With<TouchOverlayRoot>>,
         Query<&mut Node, With<TouchJoystickBase>>,
         Query<&mut Node, With<TouchJoystickKnob>>,
-        Query<(&mut Node, &mut BackgroundColor, &mut UiTransform), With<TouchJumpButton>>,
+        Query<(&mut Node, &mut BackgroundColor), With<TouchJumpButton>>,
     )>,
 ) {
     let visible = controls.visible && *state.get() == AppState::Playing && benchmark.ui;
@@ -177,7 +177,7 @@ pub(super) fn update_touch_overlay(
     }
 
     let jump_radius = layout.jump_radius;
-    if let Ok((mut jump, mut background, mut transform)) = nodes.p3().single_mut() {
+    if let Ok((mut jump, mut background)) = nodes.p3().single_mut() {
         set_rect(
             &mut jump,
             layout.jump_center - Vec2::splat(jump_radius),
@@ -192,10 +192,9 @@ pub(super) fn update_touch_overlay(
         if background.0 != color {
             background.0 = color;
         }
-        let scale = if held { Vec2::splat(0.94) } else { Vec2::ONE };
-        if transform.scale != scale {
-            transform.scale = scale;
-        }
+        // The button carries the "JUMP" label, so held feedback is the
+        // colour change only — never a `UiTransform.scale`, which corrupts
+        // text rendering on Bevy 0.20.1.
     }
 }
 

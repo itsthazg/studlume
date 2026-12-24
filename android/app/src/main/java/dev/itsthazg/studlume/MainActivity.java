@@ -1,6 +1,7 @@
 package dev.itsthazg.studlume;
 
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.os.Bundle;
 import android.os.Process;
 import android.view.View;
@@ -77,6 +78,24 @@ public class MainActivity extends GameActivity {
             log("JAVA benchmark requested");
         } catch (IOException e) {
             log("JAVA benchmark trigger write failed: " + e);
+        }
+    }
+
+    /**
+     * Requests the orientation the Rust side wants for the current app
+     * state: portrait for the boot splash, loading screen and Home page,
+     * sensor landscape for gameplay. The Rust side posts this through the
+     * AndroidApp main-thread callbacks, so it always arrives on the UI
+     * thread; the manifest lists orientation/screenSize in configChanges,
+     * so rotating never recreates the Activity or the native event loop.
+     */
+    public void setStudLumeOrientationPortrait(boolean portrait) {
+        int requested = portrait
+                ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+        if (getRequestedOrientation() != requested) {
+            setRequestedOrientation(requested);
+            log("JAVA orientation requested=" + (portrait ? "portrait" : "sensorLandscape"));
         }
     }
 

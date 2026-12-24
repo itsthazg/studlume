@@ -29,7 +29,9 @@ pub mod ui;
 mod android_gles;
 
 use avian3d::prelude::*;
-use bevy::{log::LogPlugin, prelude::*, window::WindowResolution, winit::WinitSettings};
+use bevy::{
+    log::LogPlugin, prelude::*, time::Real, window::WindowResolution, winit::WinitSettings,
+};
 use bevy_render::{
     RenderPlugin,
     renderer::{RenderAdapterInfo, RenderDevice},
@@ -50,6 +52,50 @@ pub enum AppState {
     Playing,
     Paused,
 }
+
+fn request_portrait_orientation() {
+    set_android_orientation(true);
+}
+
+fn request_landscape_orientation() {
+    set_android_orientation(false);
+}
+
+/// Ask `MainActivity` for the given orientation via JNI. The call is posted
+/// to the Java main thread through the AndroidApp callbacks (Android
+/// requires `setRequestedOrientation` there) and is a no-op off Android or
+/// before the AndroidApp is registered.
+#[cfg(target_os = "android")]
+fn set_android_orientation(portrait: bool) {
+    let Some(app) = bevy::android::ANDROID_APP.get().cloned() else {
+        return;
+    };
+    let callback_app = app.clone();
+    app.run_on_java_main_thread(Box::new(move || {
+        let vm = unsafe { jni::vm::JavaVM::from_raw(callback_app.vm_as_ptr().cast()) };
+        let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let raw_activity: jni::sys::jobject = callback_app.activity_as_ptr().cast();
+            let activity = unsafe {
+                env.as_cast_raw::<jni::refs::Global<jni::objects::JObject<'static>>>(&raw_activity)?
+            };
+            env.call_method(
+                activity.as_ref(),
+                jni::jni_str!("setStudLumeOrientationPortrait"),
+                jni::jni_sig!("(Z)V"),
+                &[jni::JValue::Bool(portrait as jni::sys::jboolean)],
+            )?;
+            Ok(())
+        });
+        if let Err(err) = result {
+            crate::log_milestone(&format!(
+                "ORIENTATION request portrait={portrait} failed: {err:?}"
+            ));
+        }
+    }));
+}
+
+#[cfg(not(target_os = "android"))]
+fn set_android_orientation(_portrait: bool) {}
 
 /// Ordered system sets for the `Update` schedule.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -331,11 +377,25 @@ mod android_log_capture {
             if !should_capture(meta.level(), meta.target()) {
                 return;
             }
+            let mut message = EventMessage::default();
+            event.record(&mut message);
+            // wgpu-hal's GLES backend ignores the requested view dimension
+            // and infers it from the texture's array layers. A one-cascade
+            // directional shadow map (the Android Medium/Low default) is a
+            // single-layer 2D texture bound to a D2Array layout, so every
+            // bind group logs this known heuristic error. It is harmless and
+            // extremely repetitive, so keep it out of the crash log where it
+            // would both bury the actual startup milestones and exhaust the
+            // captured-event budget.
+            if message
+                .message
+                .contains("wgpu-hal heuristics assumed that the view dimension")
+            {
+                return;
+            }
             if CAPTURED_EVENTS.fetch_add(1, Ordering::Relaxed) >= MAX_CAPTURED_EVENTS {
                 return;
             }
-            let mut message = EventMessage::default();
-            event.record(&mut message);
             let fields = if message.fields.is_empty() {
                 String::new()
             } else {
@@ -377,14 +437,20 @@ fn log_plugin() -> LogPlugin {
 }
 
 /// Log the first few update-loop frames (and a coarse frame count through
-/// the first five seconds) so a crash before/after the first rendered frame
-/// or during the boot/loading transition can be told apart from a failure
-/// during plugin setup or a stalled event loop.
-fn log_startup_frames(mut frames: Local<u32>) {
+/// the first five seconds) with their real frame time, plus a bounded list
+/// of stalled frames (>= 250 ms, e.g. GLES pipeline compilation or a paused
+/// surface), so a crash or a frozen splash can be placed on a specific frame
+/// and slow first frames are distinguishable from an event-loop hang.
+fn log_startup_frames(mut frames: Local<u32>, mut stalls: Local<u32>, time: Res<Time<Real>>) {
     *frames += 1;
     let frame = *frames;
-    if frame <= 3 || (frame <= 300 && frame.is_multiple_of(30)) {
-        log_milestone(&format!("FRAME {frame}"));
+    let dt_ms = time.delta_secs() * 1000.0;
+    if frame <= 10 || (frame <= 300 && frame.is_multiple_of(30)) {
+        log_milestone(&format!("FRAME {frame} dt_ms={dt_ms:.1}"));
+    }
+    if dt_ms >= 250.0 && *stalls < 40 {
+        *stalls += 1;
+        log_milestone(&format!("STALL frame={frame} dt_ms={dt_ms:.1}"));
     }
 }
 
@@ -649,6 +715,13 @@ pub fn main() {
             preference: graphics_preference,
         })
         .init_state::<AppState>()
+        // Portrait for splash/loading/Home, landscape for gameplay; see
+        // `set_android_orientation`. No-ops outside Android.
+        .add_systems(OnEnter(AppState::Boot), request_portrait_orientation)
+        .add_systems(OnEnter(AppState::Loading), request_portrait_orientation)
+        .add_systems(OnEnter(AppState::Home), request_portrait_orientation)
+        .add_systems(OnEnter(AppState::Playing), request_landscape_orientation)
+        .add_systems(OnEnter(AppState::Paused), request_landscape_orientation)
         .insert_resource(ClearColor(Color::srgb(0.42, 0.62, 0.88)))
         .add_plugins(PhysicsPlugins::default())
         .insert_resource(Gravity(Vec3::NEG_Y * GRAVITY))

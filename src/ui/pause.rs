@@ -25,7 +25,7 @@ use bevy::{
     window::PrimaryWindow,
 };
 
-use crate::loading::{ease_out_back, ease_out_cubic};
+use crate::loading::ease_out_cubic;
 
 use crate::{
     AppState,
@@ -62,7 +62,7 @@ pub enum PauseTab {
 #[derive(Component, Debug)]
 pub(super) struct PauseTabButton(PauseTab);
 
-/// Marker for the pause panel, animated in with a scale pop on open.
+/// Marker for the pause panel, animated in with a short slide on open.
 #[derive(Component, Debug)]
 pub(super) struct PausePanel;
 
@@ -447,12 +447,11 @@ pub(super) fn on_pause_tab_activate(
     }
 }
 
-/// Panel entrance scale over the first 280 ms after the menu spawns:
-/// starts slightly small, overshoots a touch (ease-out-back "pop"),
-/// settles at exactly 1.0.
-pub fn pause_panel_scale(elapsed: f32) -> f32 {
-    let p = (elapsed / 0.28).clamp(0.0, 1.0);
-    0.92 + 0.08 * ease_out_back(p)
+/// Panel entrance slide over the first 280 ms after the menu spawns:
+/// starts 14 px low and eases to rest. Translation only — scaling this
+/// text-bearing panel corrupts glyph rendering on Bevy 0.20.1.
+pub fn pause_panel_offset(elapsed: f32) -> f32 {
+    14.0 * (1.0 - ease_out_cubic((elapsed / 0.28).clamp(0.0, 1.0)))
 }
 
 /// Horizontal slide offset for a tab page right after switching to it:
@@ -461,7 +460,7 @@ pub fn tab_slide_offset(elapsed_after_switch: f32) -> f32 {
     16.0 * (1.0 - ease_out_cubic((elapsed_after_switch / 0.22).clamp(0.0, 1.0)))
 }
 
-/// Pop the panel in whenever it is (re)spawned.
+/// Slide the panel in whenever it is (re)spawned.
 pub(super) fn animate_pause_panel(
     time: Res<Time<Real>>,
     mut panels: Query<&mut UiTransform, With<PausePanel>>,
@@ -472,10 +471,10 @@ pub(super) fn animate_pause_panel(
         *elapsed = 0.0;
     }
     *elapsed += time.delta_secs();
-    let scale = Vec2::splat(pause_panel_scale(*elapsed));
+    let target = Val2::px(0.0, pause_panel_offset(*elapsed));
     for mut transform in &mut panels {
-        if transform.scale != scale {
-            transform.scale = scale;
+        if transform.translation != target {
+            transform.translation = target;
         }
     }
 }
@@ -1056,11 +1055,13 @@ mod tests {
 
     #[test]
     fn pause_motion_curves_pop_and_settle() {
-        // Panel pop: starts small, overshoots past 1.0, settles at 1.0.
-        assert!((pause_panel_scale(0.0) - 0.92).abs() < 1e-6);
-        assert!(pause_panel_scale(0.2) > 1.0, "panel pop must overshoot");
-        assert_eq!(pause_panel_scale(0.28), 1.0);
-        assert_eq!(pause_panel_scale(2.0), 1.0);
+        // Panel slide: starts offset, eases to rest and stays there. The
+        // entrance is translation-only so text is never scaled.
+        assert_eq!(pause_panel_offset(0.0), 14.0);
+        let mid = pause_panel_offset(0.14);
+        assert!(mid > 0.0 && mid < 14.0, "eased midpoint: {mid}");
+        assert_eq!(pause_panel_offset(0.28), 0.0);
+        assert_eq!(pause_panel_offset(2.0), 0.0);
 
         // Tab slide: starts offset, eases to zero and stays there.
         assert_eq!(tab_slide_offset(0.0), 16.0);

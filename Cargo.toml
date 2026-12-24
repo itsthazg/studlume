@@ -36,6 +36,8 @@ avian3d = { version = "0.8.0", default-features = false, features = [
 # Fatal-signal logging for the Android crash diagnostics (sigaction/write).
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"
+# JNI bridge to MainActivity's orientation hook (portrait Home, landscape play).
+jni = "0.22"
 
 [profile.dev]
 debug = 0

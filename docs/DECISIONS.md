@@ -3,7 +3,11 @@
 Important engineering decisions for `studlume`.
 
 > Status note: entries are chronological. The current release is `v0.1.0`
-> (`versionCode 50`); the **v50** entry adds the Roblox-inspired Home page
+> (`versionCode 51`); the **v51** entry fixes splash/loading screen timing on
+> slow first frames, makes the boot/loading/Home screens portrait with a
+> portrait Home layout, stops scaling text-bearing buttons/pause panel (the
+> corrupted-font bug), adds frame-time diagnostics and filters the known GLES
+> shadow heuristic log; the **v50** entry adds the Roblox-inspired Home page
 > (`Boot -> Loading -> Home -> Playing`) and refreshes the launcher icons, the
 > **v49** entry replaces the launcher icon source with
 > `/sdcard/project/icon.png` (superseding the v47 `icon_app.png` artwork),
@@ -228,10 +232,15 @@ Important engineering decisions for `studlume`.
   one bottom glass dock that groups the health bar with the hotbar. The touch
   layout reserves exactly the HUD top bar height, and the touch-blocking
   rectangle covers the whole bottom dock.
-- Buttons get tactile feedback (v44): `style_buttons` scales the node to 1.02
-  on hover, 1.03 when selected and 0.96 while pressed (the touch JUMP button
-  scales to 0.94), and lights a soft amber `Outline` glow on hover/selection
-  on top of the color states. HUD and pause panels carry gradients, warm
+- Buttons get tactile feedback without node scaling (v51; supersedes v44's
+  1.02/1.03/0.96 scales): `style_buttons` changes background/border colours
+  and lights a soft amber `Outline` glow on hover/selection. `UiTransform.scale`
+  is deliberately never applied to text-bearing nodes — Bevy 0.20.1 applies
+  the scaled transform to glyph quads without matching the text metadata, so
+  pressed buttons showed corrupted fonts. The touch JUMP button is colour-only
+  while held, and the pause panel slides in by translation (`pause_panel_offset`,
+  14 px over 280 ms) instead of scaling. Decorative icon rotations keep using
+  `UiTransform::from_rotation`; HUD and pause panels keep gradients, warm
   borders and soft `BoxShadow`s.
 - Hotbar selection: `HotbarSelection` resource; keys 1-4 (top row or numpad)
   or tapping a slot selects it. Selected slot carries `ButtonSelected`.
@@ -347,6 +356,17 @@ Important engineering decisions for `studlume`.
   matching Bevy 0.20.1 `GameActivity`'s runtime floor. The application id is
   `dev.itsthazg.studlume` and the native library name is `studlume`, matching
   the cdylib target and the `android.app.lib_name` manifest entry.
+- `MainActivity` orientation (v51): the manifest defaults `MainActivity` to
+  `sensorPortrait` and `LauncherActivity` stays `sensorLandscape`. Rust
+  requests orientation through `set_android_orientation` (`src/lib.rs`), which
+  posts `setStudLumeOrientationPortrait(boolean)` onto the Android main thread
+  through `bevy::android::ANDROID_APP.run_on_java_main_thread` using the `jni`
+  crate. `OnEnter(Boot/Loading/Home)` requests `SCREEN_ORIENTATION_PORTRAIT`;
+  `OnEnter(Playing/Paused)` requests `SCREEN_ORIENTATION_SENSOR_LANDSCAPE`.
+  `orientation`/`screenSize`/`screenLayout`/`smallestScreenSize` are in
+  `configChanges`, so the rotation resizes the existing surface and never
+  recreates the Activity or native event loop; the Home tree rebuilds for the
+  new window size. On desktop the hook is a no-op.
 - `MainActivity` uses `launchMode="singleTask"` so reopening the app while
   the game is already running delivers `onNewIntent` to the existing
   Activity instead of creating a second Activity and a second engine event
@@ -392,11 +412,16 @@ Important engineering decisions for `studlume`.
   lines, and the log filter raises `wgpu` from `error` to `warn` so driver
   diagnostics are included. This is needed because renderer errors are logged
   and converted to `AppExit::Error` without panicking. The native side also
-  logs `MAIN run`, the first update-loop frames (`FRAME 1..3`, then every 30
-  frames up to 300) and the value returned by `app.run()` (`EXIT <AppExit>`),
-  so a silent exit is traceable to renderer setup, first-frame rendering,
-  a stalled loop timeline or event-loop shutdown. The boot/loading flow logs
-  `FADE OUT -> <state>`, `FADE DONE -> <state>`, `LOADING screen built`,
+  logs `MAIN run`, the first ten update-loop frames and every 30 frames up to
+  300 as `FRAME <n> dt_ms=<ms>`, plus up to 40 `STALL frame=<n> dt_ms=<ms>`
+  lines for frames taking at least 250 ms, and the value returned by
+  `app.run()` (`EXIT <AppExit>`), so a silent exit is traceable to renderer
+  setup, first-frame shader/pipeline compilation, a stalled loop timeline or
+  event-loop shutdown. One known wgpu-hal GLES heuristic error (`view
+  dimension D2 rather than D2Array`, logged when the one-cascade Android
+  shadow map is bound to the array shadow layout) is filtered out of the
+  captured crash log so it cannot bury the milestones. The boot/loading
+  flow logs `FADE OUT -> <state>`, `FADE DONE -> <state>`, `LOADING screen built`,
   `WORLD spawn <template>` and `WORLD spawned <template>` so a death around
   the Boot -> Loading swap can be placed on either side of the state change
   and the initial template spawn. The entry screen reads the last 24 KB of
@@ -916,13 +941,15 @@ Important engineering decisions for `studlume`.
     2083/2120 ms are hidden underneath it — and the black overlay is the
     topmost layer, fading out over the first 129 ms. The final frame is a
     full-white field.
-  - **Landscape adaptation**: the app is landscape-only while the scene is
-    portrait. `splash_layout` uses `unit = min(window.x, window.y)/1080`
-    for element sizes, cover-fits the background, centres the monogram and
-    discs at 35% height and the wordmark at 73% height in landscape windows
-    (matching the supplied 2400x1080 loading artwork), and maps XML
-    fractional positions in portrait windows (clamping the wordmark gap at
-    peak pop scale). Disc radii scale by the XML radius ×
+  - **Landscape adaptation**: the splash scene itself is authored for
+    portrait, while the app starts portrait and rotates to sensor landscape
+    for gameplay (v51; supersedes the v48 landscape-only default).
+    `splash_layout` uses `unit = min(window.x, window.y)/1080` for element
+    sizes, cover-fits the background, centres the monogram and discs at 35%
+    height and the wordmark at 73% height in landscape windows (matching the
+    supplied 2400x1080 loading artwork), and maps XML fractional positions
+    in portrait windows (clamping the wordmark gap at peak pop scale). Disc
+    radii scale by the XML radius ×
     `max(1500*unit, farthest-corner distance + margin) / 1500` so the final
     white disc always covers any aspect ratio. The six layers are Bevy UI
     child nodes updated per frame (`Node` left/top/width/height, scaled
@@ -1033,6 +1060,52 @@ Important engineering decisions for `studlume`.
     benchmark request check. Termux cannot link Bevy test binaries locally, so
     they run in CI.
   - Release metadata bumps `versionCode` to 50 (`versionName 0.1.0`).
+- v51 bug-fix release (splash/loading, portrait Home, corrupted button font):
+  - **Splash/loading timeline (bug 1)**: `update_boot` and `update_loading`
+    previously measured `Time<Real>::elapsed()` differences and `update_fade`
+    consumed the raw `Time<Real>::delta_secs()`, so a multi-second first
+    Android frame (surface setup, GLES shader/pipeline compilation) could
+    jump the timeline straight past the 2.257 s splash, 0.7 s loading
+    minimum and 0.5 s fades before any frame presented. The v50 device log
+    `/sdcard/project/log/rust-crash.log` shows startup stalling in the first
+    frames: `SPLASH start waited_ms=251 assets_ready=true`, `FRAME 2`,
+    `FRAME 3`, then `JAVA onPause` with no `SPLASH done`/`STATE Loading` and
+    no `FRAME 30`, with repeated wgpu-hal GLES `D2 rather than D2Array`
+    heuristic errors while the one-cascade shadow map was bound. Timelines
+    now skip the same-frame `OnEnter` delta and accumulate
+    `capped_timeline_step(dt)` clamped to 0..0.1 s per frame (non-finite
+    deltas ignored), while only the splash-asset wait and loading asset
+    timeout accumulate raw real deltas; a unit test feeds 5 s frames and
+    proves the splash still spans many frames. `FRAME` logs now include
+    `dt_ms` for the first ten frames (then every 30 up to 300), stalled
+    frames >= 250 ms log `STALL frame=<n> dt_ms=<ms>` (up to 40), and the
+    known harmless GLES shadow-view heuristic error is filtered from the
+    crash-log capture layer so actual milestones stay readable.
+  - **Portrait boot/loading/Home (bug 2)**: `MainActivity` defaults to
+    `sensorPortrait` (LauncherActivity remains `sensorLandscape`). Rust calls
+    `MainActivity.setStudLumeOrientationPortrait(boolean)` via JNI on the
+    Android main thread (`ANDROID_APP.run_on_java_main_thread`, `jni = "0.22"`):
+    portrait on entering `Boot`, `Loading` and `Home`; `sensorLandscape` on
+    entering `Playing` and `Paused`. Config changes are handled in place, so
+    no Activity/native recreation occurs. Home computes `HomeLayout.portrait`
+    (`window.y > window.x`); portrait stacks a horizontal top tab bar above
+    the page, stacks the hero above full-width world cards, uses 132 px
+    portrait thumbnails, and stacks Discover/Profile columns. A window-size
+    change larger than 1 logical px despawns and respawns the whole Home tree
+    (`last_window_size` in `HomeViewState`). The compact rule uses
+    `x < PORTRAIT_COMPACT_MAX_WIDTH (1200)` for portrait windows so the
+    1080x2400 template reference stays compact; unit tests cover portrait
+    layout and resize detection.
+  - **Corrupted font on buttons (bug 3)**: root cause was `UiTransform.scale`
+    on text-bearing nodes in Bevy 0.20.1 (glyph quads scaled without the
+    glyph metadata). Removed `button_scale` and all node scaling from
+    `style_buttons` (colour/border/outline feedback remains), made the touch
+    JUMP button colour-only while held, and replaced the pause panel's
+    `ease_out_back` scale pop with a translation-only 14 px slide
+    (`pause_panel_offset`, 280 ms). Decorative rotations are unchanged.
+    `style_buttons_changes_colours_without_scaling_text_nodes` asserts
+    `UiTransform.scale == Vec2::ONE` while hovered+pressed.
+  - Release metadata bumps `versionCode` to 51 (`versionName 0.1.0`).
 - CI (`.github/workflows/android.yml`) builds the cdylib with
   `cargo ndk -t arm64-v8a -P 31 ... build --release --lib` against NDK
   27.2.12479018, then runs `./gradlew assembleRelease`. Tagging `v*`
@@ -1050,7 +1123,7 @@ Important engineering decisions for `studlume`.
   from environment variables in `android/app/build.gradle`; no keystore is
   committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 50`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 51`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
@@ -1067,13 +1140,16 @@ Important engineering decisions for `studlume`.
   boot/loading/Home screens; entering `Playing` resumes it.
 - The initial template spawn moved from `Startup` to
   `OnEnter(AppState::Loading)` and stays hidden behind the loading screen.
-- Boot/loading timers (boot start, loading start, cross-fade) use
-  `Time<Real>`, not default `Time`, because virtual time is paused outside
-  `Playing`/`Paused` and would freeze them. All splash/loading image
-  handles live in `SplashAssets` created via `FromWorld` while plugins are
-  built, because the initial `OnEnter(Boot)` runs in `StateTransition`
-  before `Startup`; chaining each `OnEnter` system group guarantees the
-  timers are initialized before the screen spawn reads them.
+- Boot/loading timers use `Time<Real>`, not default `Time`, because virtual
+  time is paused outside `Playing`/`Paused` and would freeze them. Screen
+  timelines and fades accumulate frame steps capped at 0.1 s (v51,
+  `capped_timeline_step`) so slow first frames cannot skip the splash,
+  loading minimum or fades before they are presented; the loading asset
+  timeout accumulates raw real deltas. All splash/loading image handles live
+  in `SplashAssets` created via `FromWorld` while plugins are built, because
+  the initial `OnEnter(Boot)` runs in `StateTransition` before `Startup`;
+  chaining each `OnEnter` system group guarantees the timers are initialized
+  before the screen spawn reads them.
 - The splash follows `SBLS.xml` (v48): six UI layers in the XML's
   back-to-front draw order (background, SL monogram, `StudLume` wordmark,
   yellow disc, white disc, black fade overlay), evaluated from the exact
@@ -1102,4 +1178,6 @@ Important engineering decisions for `studlume`.
   different selected world via `LoadTemplate` only when it differs from
   `CurrentTemplate`, then fades to `Playing`; the current world just fades
   straight into gameplay. Home artwork lives in `assets/studlume/home/`
-  (`docs/ASSETS.md`).
+  (`docs/ASSETS.md`). Portrait windows (v51) stack the nav tabs above the
+  page and stack the hero, world list and profile columns vertically, and
+  the whole tree rebuilds when the window size changes.
