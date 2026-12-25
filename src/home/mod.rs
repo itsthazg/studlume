@@ -1128,6 +1128,7 @@ fn spawn_hero(
                         width: percent(100),
                         flex_grow: 1.0,
                         min_height: px(0),
+                        border_radius: BorderRadius::all(px((outer_radius - 2.0).max(0.0))),
                         ..default()
                     },
                     BackgroundColor(theme.bottom),

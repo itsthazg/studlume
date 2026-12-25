@@ -1179,6 +1179,13 @@ Important engineering decisions for `studlume`.
     `java-crash.log`) and reset instead when the previous exit was clean;
     log `LAUNCHER error-screen ...` when blocking so the sequence stays
     explainable. A genuine crash loop still blocks after 2 attempts.
+    Follow-ups from the same audit: builds before v52 never wrote the
+    stored version key, so an absent key with a non-zero counter also
+    counts as "old build" and resets; `getExternalFilesDir` may return
+    null and is now guarded where the alive marker is read; and because
+    `LauncherActivity` is `singleTop`, tapping the app icon while the
+    error screen is up now re-runs the forward check via `onNewIntent`
+    instead of leaving the stale screen untouched.
   - **Crash-log noise**: the wgpu-hal GLES view-dimension heuristic ERROR
     fired 7 times in the short build-50 log (plus OIT/SSAO capability
     warnings and winit Android TODO warnings). The capture layer now

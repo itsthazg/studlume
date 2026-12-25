@@ -59,6 +59,18 @@ public class LauncherActivity extends Activity {
         forwardOrShowError();
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // singleTop: tapping the app icon while the error screen is showing
+        // delivers a new intent here instead of recreating the activity.
+        // Re-evaluate forwarding (version/clean-exit resets apply) instead
+        // of leaving the stale error screen on screen.
+        setIntent(intent);
+        appendLog(this, "rust-crash.log", "LAUNCHER " + versionLabel() + "\n");
+        forwardOrShowError();
+    }
+
     /**
      * Records uncaught Java exceptions in {@code java-crash.log}, then hands
      * them to the previous handler. That handler ends the process; swallowing
@@ -141,16 +153,21 @@ public class LauncherActivity extends Activity {
         long lastAttempt = prefs.getLong(KEY_LAST_ATTEMPT, 0L);
         int versionCode = currentVersionCode();
         int lastVersion = prefs.getInt(KEY_LAST_VERSION, 0);
-        if (versionCode > 0 && lastVersion != 0 && lastVersion != versionCode) {
+        if (versionCode > 0 && lastVersion != versionCode
+                && (lastVersion != 0 || (attempts > 0 && lastAttempt > 0))) {
             // Preferences survive an APK update: a crash counter stuck on
             // the old build must never block the new one (device log,
             // build 50 -> 51: header line with no attempt line after it).
+            // Builds before this fix never wrote KEY_LAST_VERSION, so an
+            // absent key with a non-zero counter also means "old build".
             appendLog(this, "rust-crash.log",
                     "LAUNCHER version-change old=" + lastVersion + " new=" + versionCode
                             + " reset-attempts\n");
             attempts = 0;
         }
-        long aliveAt = lastModified(new File(getExternalFilesDir(null), "rust-alive.log"));
+        File filesDir = getExternalFilesDir(null);
+        long aliveAt = filesDir == null ? 0L
+                : lastModified(new File(filesDir, "rust-alive.log"));
         if (lastAttempt > 0 && aliveAt > lastAttempt) {
             // Previous launch reached gameplay: reset the failure counter.
             attempts = 0;

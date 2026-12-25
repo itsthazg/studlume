@@ -124,6 +124,13 @@ environment (no adb and no Redmi Note 12S attached). On the target Redmi Note
 - startup `FRAME` progress and no `LOG ERROR` shader/pipeline messages confirm
   the patched shaders compiled and rendered on the target GPU.
 
+Evidence so far: the build-50 device log (`/sdcard/project/log/rust-crash.log`,
+Mali-G57 MC3, OpenGL ES 3.2) contains both `RENDER shadow_sampling patched
+for GLES` and `RENDER volumetric_fog patched for GLES` milestones and the
+splash rendered frames without shader/pipeline errors — the patches apply
+and compile on that GPU/driver. Full sign-off still needs a v52 cold launch
+through gameplay (the build-50 run ended at splash frame 3 by user exit).
+
 This check must be signed off from target-device logs before UI/visual tuning
 is considered validated; v51 remains pending that run (v51 only changes the
 boot/loading timeline stepping, orientation requests, Home portrait layout,
@@ -133,7 +140,7 @@ screens, so the P0 graphics baseline is unaffected).
 
 ### Target-device results
 
-_Pending: install the v51 release APK, run the trigger command above, and copy
+_Pending: install the v52 release APK, run the trigger command above, and copy
 `benchmark-results.log` back to `/sdcard/project/`._
 
 | Scenario | Avg FPS | 1% low FPS | p99 ms | Max ms | Δ avg vs baseline |
