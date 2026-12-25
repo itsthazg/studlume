@@ -3,13 +3,15 @@
 Important engineering decisions for `studlume`.
 
 > Status note: entries are chronological. The current release is `v0.1.0`
-> (`versionCode 51`); the **v51** entry fixes splash/loading screen timing on
+> (`versionCode 52`, pending publish); the **v52** entry fixes the launcher
+> locking users out after clean early exits / updates and filters known
+> GLES/winit log noise; the **v51** entry fixes splash/loading screen timing on
 > slow first frames, makes the boot/loading/Home screens portrait with a
 > portrait Home layout, stops scaling text-bearing buttons/pause panel (the
 > corrupted-font bug), adds frame-time diagnostics and filters the known GLES
-> shadow heuristic log. An **unreleased paper-&-ink UI redesign** (Home, HUD,
-> pause menu and touch overlay) follows v51 with no `versionCode` bump until
-> a new APK is cut; its entry sits after the v51 entry and supersedes the
+> shadow heuristic log. A **paper-&-ink UI redesign** (Home, HUD,
+> pause menu and touch overlay) follows v51 and ships in v52;
+> its entry sits after the v51 entry and supersedes the
 > v44-era glass/amber palette statements. The **v50** entry adds the
 > Roblox-inspired Home page
 > (`Boot -> Loading -> Home -> Playing`) and refreshes the launcher icons, the
@@ -1131,13 +1133,12 @@ Important engineering decisions for `studlume`.
   from environment variables in `android/app/build.gradle`; no keystore is
   committed to the repository.
 - The current release is `v0.1.0` (`versionName "0.1.0"`,
-  `versionCode 51`), matching the Cargo package version `0.1.0`, with APK
+  `versionCode 52`), matching the Cargo package version `0.1.0`, with APK
   asset `StudLume-0.1.0-arm64-v8a.apk`. The earlier `v0.0.1` and `v0.0.11`
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
 
-- Unreleased paper-&-ink UI redesign (after v51; no `versionCode` bump —
-  v51 stays the published build until a new APK is cut): Home, the gameplay
+- Paper-&-ink UI redesign (after v51; ships in v52): Home, the gameplay
   HUD, the pause menu and the touch overlay now share one warm paper & ink
   system defined in `src/ui/mod.rs` (paper `#FFFDF9`, ink `#1F1A16`, beige
   `#F3E8D6`, brand orange `#FF9003`, selection yellow `#FFE04E`; deep orange
@@ -1163,6 +1164,31 @@ Important engineering decisions for `studlume`.
   16 px/220 ms, translation only) and the duplicate-component bundle
   tests are preserved. Splash/loading visuals are untouched. Device
   visual verification is still pending (no device/adb locally).
+- v52 device-log fixes (build-50 `rust-crash.log`, 2026-12-25; no panic in
+  the log — the run reached splash frames 1-3, then `onPause`/`onStop` with
+  `finishing=false`, i.e. a clean background exit before gameplay):
+  - **Launcher lock-out**: `LauncherActivity` counted every launch that
+    never reached gameplay toward its 2-attempt crash limit. Backing out
+    during splash/loading twice (or an Android background kill) therefore
+    locked the user into the error screen, and because `SharedPreferences`
+    survive APK updates, a counter stuck on v50 blocked v51 too (log tail:
+    bare `LAUNCHER (versionCode 50)` / `(versionCode 51)` headers with no
+    `attempt=` line after them). Fixes: reset attempts when the installed
+    `versionCode` changes; before blocking, check the logs for an actual
+    crash (`RUST PANIC`/`FATAL SIGNAL` after the last `START`, or a fresh
+    `java-crash.log`) and reset instead when the previous exit was clean;
+    log `LAUNCHER error-screen ...` when blocking so the sequence stays
+    explainable. A genuine crash loop still blocks after 2 attempts.
+  - **Crash-log noise**: the wgpu-hal GLES view-dimension heuristic ERROR
+    fired 7 times in the short build-50 log (plus OIT/SSAO capability
+    warnings and winit Android TODO warnings). The capture layer now
+    filters all of them via `KNOWN_LOG_NOISE`/`is_known_log_noise`
+    (substring match on message and fields, unit-tested with the verbatim
+    device messages); real errors/panics are never matched.
+  - Release metadata bumps `versionCode` to 52 (`versionName 0.1.0`),
+    which also carries the paper-&-ink redesign above. Device
+    re-verification (fresh v52 log: no heuristic lines, no lock-out after
+    back-out/update) is still pending.
 
 ## Boot, loading and Home
 

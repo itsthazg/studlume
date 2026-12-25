@@ -35,6 +35,7 @@ public class LauncherActivity extends Activity {
     private static final String PREFS = "launch_attempts";
     private static final String KEY_ATTEMPTS = "attempts";
     private static final String KEY_LAST_ATTEMPT = "last_attempt_ms";
+    private static final String KEY_LAST_VERSION = "last_version_code";
     private static final int MAX_ATTEMPTS = 2;
     /** Largest slice of each log file shown on screen (the end of the file). */
     private static final int MAX_LOG_BYTES = 24 * 1024;
@@ -138,12 +139,37 @@ public class LauncherActivity extends Activity {
         SharedPreferences prefs = prefs();
         int attempts = prefs.getInt(KEY_ATTEMPTS, 0);
         long lastAttempt = prefs.getLong(KEY_LAST_ATTEMPT, 0L);
+        int versionCode = currentVersionCode();
+        int lastVersion = prefs.getInt(KEY_LAST_VERSION, 0);
+        if (versionCode > 0 && lastVersion != 0 && lastVersion != versionCode) {
+            // Preferences survive an APK update: a crash counter stuck on
+            // the old build must never block the new one (device log,
+            // build 50 -> 51: header line with no attempt line after it).
+            appendLog(this, "rust-crash.log",
+                    "LAUNCHER version-change old=" + lastVersion + " new=" + versionCode
+                            + " reset-attempts\n");
+            attempts = 0;
+        }
         long aliveAt = lastModified(new File(getExternalFilesDir(null), "rust-alive.log"));
         if (lastAttempt > 0 && aliveAt > lastAttempt) {
             // Previous launch reached gameplay: reset the failure counter.
             attempts = 0;
         }
+        if (attempts >= MAX_ATTEMPTS && !lastLaunchCrashed(lastAttempt)) {
+            // The previous launches ended without a panic/fatal signal
+            // (user backed out during splash/loading, or Android killed
+            // the backgrounded process). That is not a crash loop, so do
+            // not lock the user out with the error screen.
+            appendLog(this, "rust-crash.log", "LAUNCHER prev-exit-clean reset-attempts\n");
+            attempts = 0;
+        }
         if (attempts >= MAX_ATTEMPTS) {
+            appendLog(this, "rust-crash.log",
+                    "LAUNCHER error-screen attempts=" + attempts
+                            + " (previous launch crashed; retry resets)\n");
+            if (versionCode > 0) {
+                prefs.edit().putInt(KEY_LAST_VERSION, versionCode).apply();
+            }
             String log = readTail(new File(getExternalFilesDir(null), "rust-crash.log"));
             String javaLog = readTail(new File(getExternalFilesDir(null), "java-crash.log"));
             showError(
@@ -156,10 +182,13 @@ public class LauncherActivity extends Activity {
             return;
         }
         appendLog(this, "rust-crash.log", "LAUNCHER attempt=" + (attempts + 1) + "\n");
-        prefs.edit()
+        SharedPreferences.Editor editor = prefs.edit()
                 .putInt(KEY_ATTEMPTS, attempts + 1)
-                .putLong(KEY_LAST_ATTEMPT, System.currentTimeMillis())
-                .apply();
+                .putLong(KEY_LAST_ATTEMPT, System.currentTimeMillis());
+        if (versionCode > 0) {
+            editor.putInt(KEY_LAST_VERSION, versionCode);
+        }
+        editor.apply();
         try {
             Intent gameIntent = new Intent(this, MainActivity.class);
             gameIntent.putExtras(getIntent());
@@ -169,6 +198,40 @@ public class LauncherActivity extends Activity {
             String trace = stackTrace(t);
             appendLog(this, "java-crash.log", "JAVA FORWARD FAILED:\n" + trace + "\n---\n");
             showError("Không mở được màn hình game:\n" + trace);
+        }
+    }
+
+    /**
+     * Whether the previous launch actually crashed, judged from the logs:
+     * a `RUST PANIC` / `FATAL SIGNAL` line after the last native `START`
+     * milestone, or a Java crash log written since that attempt. A launch
+     * that simply ended (back-out during splash, system kill while
+     * backgrounded) leaves neither and must not count toward the limit.
+     */
+    private boolean lastLaunchCrashed(long lastAttempt) {
+        File dir = getExternalFilesDir(null);
+        if (dir == null) {
+            return false;
+        }
+        String tail = readTail(new File(dir, "rust-crash.log"));
+        int start = tail.lastIndexOf("\nSTART ");
+        if (start < 0 && tail.startsWith("START ")) {
+            start = -1;
+        }
+        String segment = start >= 0 ? tail.substring(start + 1) : tail;
+        if (segment.contains("RUST PANIC") || segment.contains("FATAL SIGNAL")) {
+            return true;
+        }
+        long javaCrashAt = lastModified(new File(dir, "java-crash.log"));
+        return lastAttempt > 0 && javaCrashAt > lastAttempt;
+    }
+
+    private int currentVersionCode() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionCode;
+        } catch (Exception e) {
+            return -1;
         }
     }
 

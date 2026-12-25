@@ -304,6 +304,33 @@ pub(crate) fn log_milestone(text: &str) {
     let _ = text;
 }
 
+/// Engine log messages that are expected on the Android GLES path and bury
+/// real startup failures when repeated into `rust-crash.log` (device log,
+/// 2026-12-25, build 50):
+/// - wgpu-hal's view-dimension heuristic, logged at ERROR for every bind
+///   group of a one-cascade shadow map on GLES;
+/// - the OIT and SSAO capability warnings (GLES lacks the storage
+///   buffers/textures those plugins need; SSAO is off on Android by design);
+/// - winit's upstream Android TODO warnings (insets/content-rect/lifecycle
+///   forwarding), which fire on every focus/insets change.
+///
+/// Matching is by substring because the same text can land in the tracing
+/// `message` field or the formatted fields depending on the bridge.
+const KNOWN_LOG_NOISE: &[&str] = &[
+    "heuristics assumed that the view dimension",
+    "OrderIndependentTransparencyPlugin not loaded",
+    "ScreenSpaceAmbientOcclusionPlugin not loaded",
+    "TODO: forward onStart notification",
+    "TODO: forward onStop notification",
+    "TODO: forward saveState notification",
+    "TODO: handle Android InsetsChanged notification",
+    "TODO: find a way to notify application of content rect change",
+];
+
+fn is_known_log_noise(text: &str) -> bool {
+    KNOWN_LOG_NOISE.iter().any(|noise| text.contains(noise))
+}
+
 /// Persist rendering errors and warnings into `rust-crash.log` on Android.
 ///
 /// Renderer failures in the engine are reported through tracing and then
@@ -379,17 +406,12 @@ mod android_log_capture {
             }
             let mut message = EventMessage::default();
             event.record(&mut message);
-            // wgpu-hal's GLES backend ignores the requested view dimension
-            // and infers it from the texture's array layers. A one-cascade
-            // directional shadow map (the Android Medium/Low default) is a
-            // single-layer 2D texture bound to a D2Array layout, so every
-            // bind group logs this known heuristic error. It is harmless and
-            // extremely repetitive, so keep it out of the crash log where it
-            // would both bury the actual startup milestones and exhaust the
+            // Keep known GLES/upstream noise out of the crash log (see
+            // `KNOWN_LOG_NOISE`): it repeats every frame/bind group and
+            // would bury real startup failures and exhaust the
             // captured-event budget.
-            if message
-                .message
-                .contains("wgpu-hal heuristics assumed that the view dimension")
+            if super::is_known_log_noise(&message.message)
+                || super::is_known_log_noise(&message.fields)
             {
                 return;
             }
@@ -761,6 +783,34 @@ pub fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_log_noise_covers_device_log_gles_and_winit_messages() {
+        // Verbatim messages from the build-50 device log in
+        // /sdcard/project/log/rust-crash.log.
+        for noise in [
+            "wgpu-hal heuristics assumed that the view dimension will be equal to `D2` rather than `D2Array`.",
+            "OrderIndependentTransparencyPlugin not loaded. RenderDevice lacks support: max_storage_buffers_per_shader_stage < OIT_REQUIRED_STORAGE_BUFFERS. (max_storage_buffers_per_shader_stage=0 OIT_REQUIRED_STORAGE_BUFFERS=3)",
+            "ScreenSpaceAmbientOcclusionPlugin not loaded. GPU lacks support: Limits::max_storage_textures_per_shader_stage is less than 5.",
+            "TODO: forward onStart notification to application",
+            "TODO: forward onStop notification to application",
+            "TODO: forward saveState notification to application",
+            "TODO: handle Android InsetsChanged notification",
+            "TODO: find a way to notify application of content rect change",
+        ] {
+            assert!(is_known_log_noise(noise), "should filter: {noise}");
+        }
+        // Real failures must never be filtered.
+        for real in [
+            "RUST PANIC: index out of bounds",
+            "FATAL SIGNAL 11",
+            "wgpu error: buffer allocation failed",
+            "failed to load asset studlume/home/world_forest.png",
+            "",
+        ] {
+            assert!(!is_known_log_noise(real), "must keep: {real}");
+        }
+    }
 
     #[test]
     fn graphics_api_parsing_and_cycle() {
