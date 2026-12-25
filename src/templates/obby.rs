@@ -400,13 +400,13 @@ pub(super) fn check_checkpoints(
     if progress.is_finished() {
         chat.push(
             "Obby",
-            "You finished the Obby! Open the menu to pick another world or replay.",
+            "Bạn đã hoàn thành Obby! Mở menu để chọn thế giới khác hoặc chơi lại.",
         );
     } else {
         chat.push(
-            "Checkpoint",
+            "Cột mốc",
             format!(
-                "Checkpoint {}/{} reached!",
+                "Đã đạt điểm kiểm tra {}/{}!",
                 progress.reached(),
                 OBBY_RESPAWN_CHECKPOINT_COUNT
             ),

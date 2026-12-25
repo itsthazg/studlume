@@ -65,9 +65,9 @@ impl TemplateId {
 
     pub const fn description(self) -> &'static str {
         match self {
-            TemplateId::Baseplate => "Classic 512 x 512 gray baseplate.",
-            TemplateId::Forest => "Stylized forest with trees, rocks and props.",
-            TemplateId::Obby => "Jump across floating pads and reach the finish.",
+            TemplateId::Baseplate => "Mặt phẳng xám 512 x 512, sẵn sàng để xây dựng.",
+            TemplateId::Forest => "Rừng cây với đồi cỏ, đá và đạo cụ dựng sẵn.",
+            TemplateId::Obby => "Nhảy qua các bệ nổi và chạm tới đích.",
         }
     }
 }
@@ -506,7 +506,7 @@ fn handle_load_template(
     *progress = initial_progress(id);
     respawn_requests.write(RespawnPlayer);
     snap_requests.write(SnapCamera);
-    chat.push("System", format!("Loaded world: {}", definition.name));
+    chat.push("Hệ thống", format!("Đã tải thế giới: {}", definition.name));
 }
 
 /// Respawn the player when they fall below [`KILL_PLANE_Y`].
@@ -520,8 +520,8 @@ fn check_kill_plane(
     {
         respawn_requests.write(RespawnPlayer);
         chat.push(
-            "System",
-            "You fell out of the world! Respawning at your checkpoint...",
+            "Hệ thống",
+            "Bạn rơi khỏi thế giới! Đang hồi sinh tại điểm kiểm tra...",
         );
     }
 }

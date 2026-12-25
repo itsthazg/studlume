@@ -7,7 +7,11 @@ Important engineering decisions for `studlume`.
 > slow first frames, makes the boot/loading/Home screens portrait with a
 > portrait Home layout, stops scaling text-bearing buttons/pause panel (the
 > corrupted-font bug), adds frame-time diagnostics and filters the known GLES
-> shadow heuristic log; the **v50** entry adds the Roblox-inspired Home page
+> shadow heuristic log. An **unreleased paper-&-ink UI redesign** (Home, HUD,
+> pause menu and touch overlay) follows v51 with no `versionCode` bump until
+> a new APK is cut; its entry sits after the v51 entry and supersedes the
+> v44-era glass/amber palette statements. The **v50** entry adds the
+> Roblox-inspired Home page
 > (`Boot -> Loading -> Home -> Playing`) and refreshes the launcher icons, the
 > **v49** entry replaces the launcher icon source with
 > `/sdcard/project/icon.png` (superseding the v47 `icon_app.png` artwork),
@@ -209,10 +213,11 @@ Important engineering decisions for `studlume`.
 - HUD is spawned `OnEnter(Playing)` and despawned `OnExit(Playing)` via
   `DespawnOnExit(Playing)`; pause menu is spawned `OnEnter(Paused)` and
   despawned `OnExit(Paused)` via `DespawnOnExit(Paused)`.
-- HUD layout (logical pixels): 46 px top bar area with a left glass capsule
-  (menu button + world title) and a right glass capsule (player count, clock,
-  FPS chip); 3-line chat box top-left below the bar (recent `ChatLog` lines,
-  amber accent edge); bottom-center glass dock with health bar and 4-slot
+- HUD layout (logical pixels): 56 px top bar area (`TOP_BAR_HEIGHT`) with a
+  left flat ink panel (44 px orange menu button + world title + "Đang chơi")
+  and a right flat ink panel (player count, clock, FPS chip); 3-line chat box
+  top-left below the bar (recent `ChatLog` lines on a flat ink panel with a
+  hairline warm border); bottom-center ink dock with health bar and 4-slot
   hotbar (hotbar bottom margin 14 px, slots 56 px with 6 px gaps, width
   242 px, dock padding 10 px, health row 20 px).
 - `text_node()` already bundles `Pickable::IGNORE`; HUD builders must not
@@ -221,27 +226,30 @@ Important engineering decisions for `studlume`.
   exactly that, producing a bundle with duplicate `Pickable` components. A
   unit test spawns the full HUD bundle and every hotbar slot to guard against
   duplicate components.
-- The pause menu is tabbed (`Play`, `Worlds`, `Settings`) instead of one long
+- The pause menu is tabbed (`Chơi`, `Thế giới`, `Cài đặt`) instead of one long
   column, so it fits a landscape phone: each tab page is a node toggled
   between `Display::Flex` and `Display::None`, and the tab bar reuses
   `ButtonColors` + `ButtonSelected`. Settings splits into lighting and
   controls columns when the window is at least 640 logical px wide.
-- HUD v2 keeps the screen clear: floating rounded glass capsules for the
-  menu/title, player count, clock and FPS instead of a full-width bar and a
-  player-list panel; three recent chat lines with an amber accent edge; and
-  one bottom glass dock that groups the health bar with the hotbar. The touch
-  layout reserves exactly the HUD top bar height, and the touch-blocking
-  rectangle covers the whole bottom dock.
+- HUD keeps the screen clear: floating flat ink panels for the menu/title,
+  player count, clock and FPS instead of a full-width bar and a player-list
+  panel; three recent chat lines on a flat ink panel; and one bottom ink dock
+  that groups the health bar with the hotbar. Panels are flat fills with
+  hairline warm borders — no gradients, glows or drop shadows (the paper-&-ink
+  redesign supersedes the earlier glass-capsule wording). The touch layout
+  reserves exactly the HUD top bar height, and the touch-blocking rectangle
+  covers the whole bottom dock.
 - Buttons get tactile feedback without node scaling (v51; supersedes v44's
   1.02/1.03/0.96 scales): `style_buttons` changes background/border colours
-  and lights a soft amber `Outline` glow on hover/selection. `UiTransform.scale`
+  only — no glow outline and no shadow. `UiTransform.scale`
   is deliberately never applied to text-bearing nodes — Bevy 0.20.1 applies
   the scaled transform to glyph quads without matching the text metadata, so
-  pressed buttons showed corrupted fonts. The touch JUMP button is colour-only
-  while held, and the pause panel slides in by translation (`pause_panel_offset`,
-  14 px over 280 ms) instead of scaling. Decorative icon rotations keep using
-  `UiTransform::from_rotation`; HUD and pause panels keep gradients, warm
-  borders and soft `BoxShadow`s.
+  pressed buttons showed corrupted fonts. The touch Nhảy button is
+  colour-only while held, and the pause panel slides in by translation
+  (`pause_panel_offset`, 14 px over 280 ms) instead of scaling. Decorative
+  icon rotations keep using `UiTransform::from_rotation`; HUD panels are flat
+  ink fills, the pause panel is flat paper, and the only remaining gradient is
+  the Home hero artwork scrim behind its text.
 - Hotbar selection: `HotbarSelection` resource; keys 1-4 (top row or numpad)
   or tapping a slot selects it. Selected slot carries `ButtonSelected`.
 - Buttons use the headless `ui_widgets::Button` + `ActivateOnPress`,
@@ -256,7 +264,7 @@ Important engineering decisions for `studlume`.
   (populated by the HUD with the hotbar rectangle, expanded by 6 px) are
   ignored by the camera/joystick/jump/pinch logic, so tapping HUD buttons never
   moves the character or turns the camera.
-- Touch overlay (joystick base/knob + JUMP) is non-interactive
+- Touch overlay (joystick base/knob + Nhảy) is non-interactive
   (`Pickable::IGNORE`, global z 10), hidden while paused, and hidden on
   desktop until the first touch.
 - Respawn: `RespawnPlayer` message + `RespawnPoint` resource (defaults to the
@@ -329,10 +337,10 @@ Important engineering decisions for `studlume`.
   `respawn_player`) consumes it, resets yaw to 0, pitch/distance to defaults and
   places the camera relative to the player's new position immediately, so a
   template switch does not leave the orbit camera sliding across the map.
-- Pause menu has a **Worlds** tab with one card per registry entry
+- Pause menu has a **Thế giới** tab with one card per registry entry
   (`PauseAction::LoadTemplate(TemplateId)` sends `LoadTemplate` and resumes
   play); the current world is highlighted via `ButtonSelected`. The panel is
-  tabbed (Play / Worlds / Settings), max width 700 px with two-column Settings
+  tabbed (Chơi / Thế giới / Cài đặt), max width 700 px with two-column Cài đặt
   at >=640 px logical window width, otherwise 410 px stacked; compact rows
   under 400 px height. The HUD top bar mirrors the current template name.
 
@@ -1128,6 +1136,34 @@ Important engineering decisions for `studlume`.
   releases/tags and the old `studlume-0.1.0-v18.apk` asset were removed so
   `v0.1.0` is the only published build.
 
+- Unreleased paper-&-ink UI redesign (after v51; no `versionCode` bump —
+  v51 stays the published build until a new APK is cut): Home, the gameplay
+  HUD, the pause menu and the touch overlay now share one warm paper & ink
+  system defined in `src/ui/mod.rs` (paper `#FFFDF9`, ink `#1F1A16`, beige
+  `#F3E8D6`, brand orange `#FF9003`, selection yellow `#FFE04E`; deep orange
+  `#A03C00` for small accent text on paper so it keeps >5:1 contrast).
+  This supersedes the v44 deep-navy glass + amber gradient/glow/shadow
+  palette and the v50 Home confetti/chunky-shadow/card-in-card framing:
+  surfaces are flat fills with crisp ink (Home/pause) or hairline warm
+  (HUD) borders, feedback is colour/border only, and the decoration
+  (header confetti, card confetti strips, layered offset shadows) is gone.
+  Home keeps its portrait layout, metrics, Vietnamese copy, search and
+  play/selection behaviour; the hero is now a single clipped panel instead
+  of an outer frame around an inner bordered panel, and Discover cards are
+  single flat cards. HUD panels are translucent warm ink; the selected
+  hotbar slot uses a deep-brown fill with a yellow border so its cream
+  label stays readable. All user-facing copy is Vietnamese now (pause
+  tabs/actions/settings, touch "Nhảy", chat authors/messages, template
+  descriptions, hotbar items `Kiếm`/`Khối`/`Bóng`/`Cờ`); engine value
+  labels stay as-is (`Low`/`Medium`/`High`, `ACES`, `Vulkan`/`OpenGL ES`,
+  FPS, `1.0x`), while toggles read `Bật`/`Tắt` and the graphics API reads
+  via `graphics_api_display` ("Tự động (khởi động lại)", ...). Behaviour,
+  layout constants (hotbar geometry, `TOP_BAR_HEIGHT = 56`, pause
+  two-column threshold 640), animation offsets (panel 14 px/280 ms, tab
+  16 px/220 ms, translation only) and the duplicate-component bundle
+  tests are preserved. Splash/loading visuals are untouched. Device
+  visual verification is still pending (no device/adb locally).
+
 ## Boot, loading and Home
 
 - `AppState` is `Boot` (default), `Loading`, `Home`, `Playing`, `Paused`.
@@ -1172,7 +1208,7 @@ Important engineering decisions for `studlume`.
   `assets/` dir. Source files are the user-supplied `/sdcard/project/boot/`
   artwork, inventoried in `docs/ASSETS.md`.
 - Home (`src/home/mod.rs`, v50) replaces the old main menu: orange header
-  with the splash wordmark, offline pill and avatar; sidebar tabs `Trang chủ`
+  with the splash wordmark, plain offline status and avatar; sidebar tabs `Trang chủ`
   (hero + selectable world cards), `Khám phá` (search bar filtering world
   cards) and `Hồ sơ` (local profile and control hints). `Chơi ngay` loads a
   different selected world via `LoadTemplate` only when it differs from

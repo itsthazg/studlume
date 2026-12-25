@@ -1,21 +1,22 @@
 //! Pause menu shown while [`AppState::Paused`].
 //!
-//! Buttons: Resume, Reset Character (respawns and resumes), Leave (exits the
-//! app), a world picker built from [`TemplateRegistry`] (the current template
-//! is highlighted and selecting any entry loads it and resumes play), and
-//! lighting settings that cycle the quality preset, jump to the next
-//! time-of-day preset and toggle the automatic day/night cycle.
+//! Buttons: Tiếp tục (resume), Hồi sinh nhân vật (respawns and resumes),
+//! Thoát ứng dụng (exits the app), a world picker built from
+//! [`TemplateRegistry`] (the current template is highlighted and selecting
+//! any entry loads it and resumes play), and lighting settings that cycle
+//! the quality preset, jump to the next time-of-day preset and toggle the
+//! automatic day/night cycle.
 //!
 //! On wide windows (landscape phones, tablets, desktop) the menu uses two
 //! columns so it fits short landscape screens; on narrow (portrait) windows it
 //! stacks into one column. The menu root carries
 //! `DespawnOnExit(AppState::Paused)` so it disappears when play resumes.
 //!
-//! Visual design: a dark backdrop with a centred glass panel (deep-navy to
-//! slate gradient, warm border, deep shadow), an amber brand mark, pill
-//! badges, a segmented tab strip, card-based pages (action list with a
-//! primary amber Resume, world cards with descriptions, grouped settings
-//! cards) and the same hover/selected outline glow as the HUD.
+//! Visual design: a warm ink scrim behind a flat paper panel with a crisp
+//! ink border (the same paper language as Home). One yellow primary action
+//! (Tiếp tục), paper world cards with a yellow selected tint, beige grouped
+//! settings cards and a segmented ink-outlined tab strip. Hover/pressed/
+//! selected feedback is colour and border only — no glow, no scaling.
 
 use bevy::{
     picking::{Pickable, hover::Hovered},
@@ -35,9 +36,8 @@ use crate::{
 };
 
 use super::{
-    ButtonColors, ButtonSelected, COLOR_ACCENT, COLOR_ACCENT_BRIGHT, COLOR_BORDER_SUBTLE,
-    COLOR_TEXT, COLOR_TEXT_DIM, COLOR_TEXT_MUTED, PauseAction, amber_gradient, linear_gradient,
-    surface_shadow, text_node, text_shadow,
+    BEIGE, ButtonColors, ButtonSelected, DANGER_TEXT, INK, MUTED, ORANGE, ORANGE_DEEP, PAPER,
+    PauseAction, YELLOW, YELLOW_HOVER, YELLOW_PRESSED, graphics_api_display, text_node,
 };
 
 /// Minimum logical window width for the two-column pause layout.
@@ -82,65 +82,48 @@ pub enum PauseValueLabel {
     InvertY,
 }
 
-/// Dark navy used for text and glyphs drawn on the bright amber primary
-/// button.
-const COLOR_ON_AMBER: Color = Color::srgb(0.06, 0.085, 0.14);
-const COLOR_MENU_BORDER: Color = Color::srgba(1.0, 0.90, 0.76, 0.24);
-const COLOR_CARD_BORDER: Color = Color::srgba(1.0, 0.92, 0.80, 0.10);
-const COLOR_SECTION_TITLE: Color = Color::srgba(1.0, 0.82, 0.55, 0.92);
-const COLOR_HINT: Color = COLOR_TEXT_MUTED;
-/// Text colour on bright/selected tabs and primary actions.
-const COLOR_TAB_SELECTED_TEXT: Color = Color::srgb(1.0, 0.95, 0.86);
-
-const PRIMARY_BUTTON: ButtonColors = ButtonColors::simple(
-    Color::srgb(0.98, 0.63, 0.24),
-    Color::srgb(1.0, 0.73, 0.36),
-    Color::srgb(0.84, 0.47, 0.14),
-    Color::srgb(0.95, 0.62, 0.30),
-    Color::srgb(1.0, 0.86, 0.62),
-    Color::srgb(0.68, 0.34, 0.08),
-);
+const PRIMARY_BUTTON: ButtonColors =
+    ButtonColors::simple(YELLOW, YELLOW_HOVER, YELLOW_PRESSED, INK, INK, INK);
 
 const SECONDARY_BUTTON: ButtonColors = ButtonColors::simple(
-    Color::srgba(0.13, 0.17, 0.27, 0.82),
-    Color::srgba(0.19, 0.24, 0.36, 0.90),
-    Color::srgba(0.10, 0.13, 0.21, 0.92),
-    Color::srgba(1.0, 0.92, 0.80, 0.14),
-    Color::srgba(1.0, 0.86, 0.64, 0.38),
-    COLOR_ACCENT,
+    PAPER,
+    BEIGE,
+    Color::srgb_u8(238, 222, 196),
+    INK,
+    ORANGE_DEEP,
+    INK,
 );
 
 const TAB_BUTTON: ButtonColors = ButtonColors::selectable(
-    Color::srgba(1.0, 1.0, 1.0, 0.03),
-    Color::srgba(1.0, 0.75, 0.42, 0.14),
-    Color::srgba(1.0, 0.75, 0.42, 0.22),
-    Color::srgb(0.58, 0.32, 0.08),
-    Color::srgba(1.0, 0.92, 0.80, 0.04),
-    Color::srgba(1.0, 0.80, 0.52, 0.34),
-    Color::srgba(1.0, 0.82, 0.56, 0.60),
-    COLOR_ACCENT_BRIGHT,
+    Color::srgba(0.0, 0.0, 0.0, 0.0),
+    BEIGE,
+    YELLOW_PRESSED,
+    YELLOW,
+    Color::srgba(0.0, 0.0, 0.0, 0.0),
+    INK,
+    INK,
+    INK,
 );
 
 const DANGER_BUTTON: ButtonColors = ButtonColors::simple(
-    Color::srgb(0.42, 0.12, 0.13),
-    Color::srgb(0.56, 0.17, 0.18),
-    Color::srgb(0.32, 0.08, 0.09),
-    Color::srgba(1.0, 0.75, 0.70, 0.16),
-    Color::srgba(1.0, 0.70, 0.65, 0.42),
-    Color::srgba(1.0, 0.70, 0.65, 0.60),
+    PAPER,
+    Color::srgb_u8(253, 235, 230),
+    Color::srgb_u8(250, 216, 208),
+    DANGER_TEXT,
+    DANGER_TEXT,
+    DANGER_TEXT,
 );
 
-/// World cards: secondary slate glass, with a warm amber "selected" state for
-/// the template that is currently loaded.
+/// World cards: paper face, beige on hover, pale yellow when selected.
 const WORLD_BUTTON: ButtonColors = ButtonColors::selectable(
-    Color::srgba(0.10, 0.135, 0.215, 0.78),
-    Color::srgba(0.16, 0.21, 0.32, 0.90),
-    Color::srgba(0.08, 0.11, 0.18, 0.94),
-    Color::srgba(0.36, 0.23, 0.10, 0.92),
-    Color::srgba(1.0, 0.92, 0.80, 0.12),
-    Color::srgba(1.0, 0.86, 0.64, 0.34),
-    COLOR_ACCENT_BRIGHT,
-    COLOR_ACCENT,
+    PAPER,
+    BEIGE,
+    YELLOW_PRESSED,
+    Color::srgb_u8(255, 243, 196),
+    INK,
+    INK,
+    INK,
+    INK,
 );
 
 struct PauseValues {
@@ -163,14 +146,14 @@ impl PauseValues {
             quality: lighting.quality.label(),
             time: lighting.clock_label(),
             day_cycle: if lighting.cycle_enabled() {
-                "On"
+                "Bật"
             } else {
-                "Off"
+                "Tắt"
             },
             tone_mapping: lighting.tone_mapping.label(),
-            graphics_api: format!("{} (restart)", graphics_api.label()),
+            graphics_api: graphics_api_display(graphics_api),
             sensitivity: format!("{:.1}x", camera.sensitivity_multiplier),
-            invert_y: if camera.invert_y { "On" } else { "Off" },
+            invert_y: if camera.invert_y { "Bật" } else { "Tắt" },
         }
     }
 }
@@ -216,43 +199,28 @@ pub fn spawn_pause_menu(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            linear_gradient(
-                LinearGradient::TO_BOTTOM,
-                Color::srgba(0.02, 0.035, 0.07, 0.74),
-                Color::srgba(0.008, 0.012, 0.025, 0.88),
-            ),
+            BackgroundColor(Color::srgba(0.10, 0.08, 0.06, 0.58)),
         ))
         .with_children(|root| {
             root.spawn((
                 Name::new("Pause Panel"),
                 PausePanel,
                 Pickable::IGNORE,
-                BoxShadow::new(
-                    Color::srgba(0.0, 0.0, 0.0, 0.62),
-                    px(0),
-                    px(18),
-                    px(0),
-                    px(44),
-                ),
                 Node {
                     width: percent(if two_columns { 94.0 } else { 90.0 }),
                     max_width: px(if two_columns { 700.0 } else { 410.0 }),
                     max_height: percent(96.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Stretch,
-                    row_gap: px(6),
-                    padding: UiRect::all(px(12)),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(26)),
+                    row_gap: px(8),
+                    padding: UiRect::all(px(if compact { 12.0 } else { 16.0 })),
+                    border: UiRect::all(px(2)),
+                    border_radius: BorderRadius::all(px(20)),
                     overflow: Overflow::clip(),
                     ..default()
                 },
-                linear_gradient(
-                    LinearGradient::TO_BOTTOM,
-                    Color::srgba(0.105, 0.14, 0.22, 0.97),
-                    Color::srgba(0.035, 0.05, 0.085, 0.98),
-                ),
-                BorderColor::all(COLOR_MENU_BORDER),
+                BackgroundColor(PAPER),
+                BorderColor::all(INK),
             ))
             .with_children(|panel| {
                 panel.spawn(menu_header());
@@ -262,22 +230,22 @@ pub fn spawn_pause_menu(
                         Pickable::IGNORE,
                         Node {
                             width: percent(100),
-                            height: px(46),
+                            height: px(48),
                             padding: UiRect::all(px(4)),
                             flex_direction: FlexDirection::Row,
                             align_items: AlignItems::Center,
                             column_gap: px(4),
-                            border: UiRect::all(px(1)),
-                            border_radius: BorderRadius::all(px(14)),
+                            border: UiRect::all(px(1.5)),
+                            border_radius: BorderRadius::all(px(12)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgba(0.03, 0.045, 0.08, 0.66)),
-                        BorderColor::all(COLOR_BORDER_SUBTLE),
+                        BackgroundColor(BEIGE),
+                        BorderColor::all(INK),
                     ))
                     .with_children(|bar| {
-                        spawn_tab_button(bar, PauseTab::Actions, "Play", active);
-                        spawn_tab_button(bar, PauseTab::Worlds, "Worlds", active);
-                        spawn_tab_button(bar, PauseTab::Settings, "Settings", active);
+                        spawn_tab_button(bar, PauseTab::Actions, "Chơi", active);
+                        spawn_tab_button(bar, PauseTab::Worlds, "Thế giới", active);
+                        spawn_tab_button(bar, PauseTab::Settings, "Cài đặt", active);
                     });
                 panel
                     .spawn((
@@ -362,25 +330,16 @@ fn spawn_tab_button(
         Node {
             flex_grow: 1.0,
             flex_basis: px(0),
-            height: px(36),
+            height: px(40),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(11)),
+            border: UiRect::all(px(1.5)),
+            border_radius: BorderRadius::all(px(10)),
             ..default()
         },
         BackgroundColor(background),
         BorderColor::all(border),
-        Outline::new(px(2), px(0), Color::NONE),
-        children![text_node(
-            label,
-            13.0,
-            if selected {
-                COLOR_TAB_SELECTED_TEXT
-            } else {
-                COLOR_TEXT
-            }
-        )],
+        children![text_node(label, 13.5, INK)],
     ));
     if selected {
         button.insert(ButtonSelected);
@@ -523,9 +482,9 @@ fn column_node() -> Node {
 
 fn pause_footer() -> impl Bundle {
     let hint = if cfg!(target_os = "android") {
-        "Tap Resume to continue"
+        "Chạm Tiếp tục để chơi tiếp"
     } else {
-        "Esc or Resume to continue"
+        "Nhấn Esc hoặc Tiếp tục để chơi tiếp"
     };
     (
         Pickable::IGNORE,
@@ -546,9 +505,9 @@ fn pause_footer() -> impl Bundle {
                     ..default()
                 },
                 UiTransform::from_rotation(Rot2::degrees(45.0)),
-                BackgroundColor(COLOR_ACCENT),
+                BackgroundColor(ORANGE_DEEP),
             ),
-            text_node(hint, 10.0, COLOR_HINT),
+            text_node(hint, 11.0, MUTED),
         ],
     )
 }
@@ -566,8 +525,8 @@ fn brand_mark(size: f32) -> impl Bundle {
             border_radius: BorderRadius::all(px(size * 0.32)),
             ..default()
         },
-        amber_gradient(),
-        BorderColor::all(Color::srgba(1.0, 0.93, 0.80, 0.55)),
+        BackgroundColor(ORANGE),
+        BorderColor::all(INK),
         children![(
             Pickable::IGNORE,
             Node {
@@ -577,7 +536,7 @@ fn brand_mark(size: f32) -> impl Bundle {
                 ..default()
             },
             UiTransform::from_rotation(Rot2::degrees(45.0)),
-            BackgroundColor(COLOR_ON_AMBER),
+            BackgroundColor(INK),
         )],
     )
 }
@@ -621,74 +580,44 @@ fn menu_header() -> impl Bundle {
                                     column_gap: px(8),
                                     ..default()
                                 },
-                                children![
-                                    (text_node("StudLume", 21.0, COLOR_TEXT), text_shadow(),),
-                                    (
-                                        Pickable::IGNORE,
-                                        Node {
-                                            padding: UiRect::axes(px(7), px(2)),
-                                            border: UiRect::all(px(1)),
-                                            border_radius: BorderRadius::MAX,
-                                            ..default()
-                                        },
-                                        BackgroundColor(Color::srgba(1.0, 0.63, 0.24, 0.14)),
-                                        BorderColor::all(Color::srgba(1.0, 0.70, 0.34, 0.34)),
-                                        children![text_node("PAUSED", 8.5, COLOR_ACCENT_BRIGHT)],
-                                    ),
-                                ],
+                                children![text_node("Tạm dừng", 22.0, INK)],
                             ),
                             text_node(
-                                "World paused. Pick up where you left off.",
-                                10.0,
-                                COLOR_TEXT_MUTED,
+                                "Thế giới đang tạm dừng. Tiếp tục khi bạn sẵn sàng.",
+                                11.5,
+                                MUTED,
                             ),
                         ],
                     ),
                 ],
             ),
-            (
-                Pickable::IGNORE,
-                Node {
-                    padding: UiRect::axes(px(8), px(3)),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::MAX,
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(1.0, 0.92, 0.80, 0.05)),
-                BorderColor::all(COLOR_BORDER_SUBTLE),
-                children![text_node(
-                    concat!("v", env!("CARGO_PKG_VERSION")),
-                    9.5,
-                    COLOR_TEXT_MUTED
-                )],
-            ),
+            text_node(concat!("v", env!("CARGO_PKG_VERSION")), 11.0, MUTED),
         ],
     )
 }
 
 fn spawn_actions(parent: &mut ChildSpawnerCommands, compact: bool) {
-    let row_height = if compact { 42.0 } else { 50.0 };
-    let mut resume = parent.spawn(action_button(
-        "Resume",
+    let row_height = if compact { 44.0 } else { 52.0 };
+    parent.spawn(action_button(
+        "Tiếp tục",
         PauseAction::Resume,
         PRIMARY_BUTTON,
         row_height,
-        true,
+        INK,
     ));
-    resume.insert(surface_shadow(0.30, 4.0, 12.0));
     parent.spawn(action_button(
-        "Reset Character",
+        "Hồi sinh nhân vật",
         PauseAction::ResetCharacter,
         SECONDARY_BUTTON,
         row_height,
-        false,
+        INK,
     ));
     parent.spawn(action_button(
-        "Leave",
+        "Thoát ứng dụng",
         PauseAction::Leave,
         DANGER_BUTTON,
         row_height,
-        false,
+        DANGER_TEXT,
     ));
 }
 
@@ -730,11 +659,7 @@ fn spawn_world_button(
     } else {
         colors.border_normal
     };
-    let marker = if selected {
-        COLOR_ACCENT
-    } else {
-        Color::srgba(0.72, 0.77, 0.86, 0.42)
-    };
+    let marker = if selected { ORANGE_DEEP } else { MUTED };
 
     let mut button = row.spawn((
         Name::new(format!("World Button - {}", definition.name)),
@@ -745,19 +670,18 @@ fn spawn_world_button(
         colors,
         Node {
             width: percent(100),
-            min_height: px(48),
+            min_height: px(52),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexStart,
             justify_content: JustifyContent::Center,
-            padding: UiRect::axes(px(12), px(6)),
-            row_gap: px(1),
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(14)),
+            padding: UiRect::axes(px(12), px(8)),
+            row_gap: px(2),
+            border: UiRect::all(px(1.5)),
+            border_radius: BorderRadius::all(px(12)),
             ..default()
         },
         BackgroundColor(background),
         BorderColor::all(border),
-        Outline::new(px(2), px(0), Color::NONE),
         children![
             (
                 Pickable::IGNORE,
@@ -779,10 +703,10 @@ fn spawn_world_button(
                         UiTransform::from_rotation(Rot2::degrees(45.0)),
                         BackgroundColor(marker),
                     ),
-                    text_node(definition.name, 13.5, COLOR_TEXT),
+                    text_node(definition.name, 14.0, INK),
                 ],
             ),
-            text_node(definition.description, 10.0, COLOR_TEXT_DIM),
+            text_node(definition.description, 11.5, MUTED),
         ],
     ));
     if selected {
@@ -799,16 +723,12 @@ fn section_card(compact: bool) -> impl Bundle {
             flex_direction: FlexDirection::Column,
             row_gap: px(if compact { 4.0 } else { 6.0 }),
             padding: UiRect::all(px(padding)),
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(16)),
+            border: UiRect::all(px(1.5)),
+            border_radius: BorderRadius::all(px(14)),
             ..default()
         },
-        linear_gradient(
-            LinearGradient::TO_BOTTOM,
-            Color::srgba(0.06, 0.085, 0.14, 0.72),
-            Color::srgba(0.032, 0.047, 0.08, 0.64),
-        ),
-        BorderColor::all(COLOR_CARD_BORDER),
+        BackgroundColor(BEIGE),
+        BorderColor::all(INK),
     )
 }
 
@@ -827,41 +747,39 @@ fn section_header(title: &'static str) -> impl Bundle {
             (
                 Pickable::IGNORE,
                 Node {
-                    width: px(3),
-                    height: px(11),
-                    border_radius: BorderRadius::MAX,
+                    width: px(8),
+                    height: px(8),
+                    border_radius: BorderRadius::all(px(2)),
                     ..default()
                 },
-                BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                    ColorStop::new(COLOR_ACCENT_BRIGHT, percent(0.0)),
-                    ColorStop::new(COLOR_ACCENT, percent(100.0)),
-                ])),
+                UiTransform::from_rotation(Rot2::degrees(45.0)),
+                BackgroundColor(ORANGE_DEEP),
             ),
-            text_node(title, 10.0, COLOR_SECTION_TITLE),
+            text_node(title, 13.0, INK),
         ],
     )
 }
 
 fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValues, compact: bool) {
-    let row_height = if compact { 35.0 } else { 42.0 };
+    let row_height = if compact { 38.0 } else { 44.0 };
     parent.spawn(section_card(compact)).with_children(|card| {
-        card.spawn(section_header("GRAPHICS"));
+        card.spawn(section_header("Đồ họa"));
         card.spawn(setting_button(
-            "Quality",
+            "Chất lượng",
             PauseValueLabel::Quality,
             values.quality.to_owned(),
             PauseAction::CycleQuality,
             row_height,
         ));
         card.spawn(setting_button(
-            "Tone Mapping",
+            "Tone mapping",
             PauseValueLabel::ToneMapping,
             values.tone_mapping.to_owned(),
             PauseAction::CycleToneMapping,
             row_height,
         ));
         card.spawn(setting_button(
-            "Graphics API",
+            "API đồ họa",
             PauseValueLabel::GraphicsApi,
             values.graphics_api.clone(),
             PauseAction::CycleGraphicsApi,
@@ -871,32 +789,32 @@ fn spawn_lighting_section(parent: &mut ChildSpawnerCommands, values: &PauseValue
 }
 
 fn spawn_controls_section(parent: &mut ChildSpawnerCommands, values: &PauseValues, compact: bool) {
-    let row_height = if compact { 35.0 } else { 42.0 };
+    let row_height = if compact { 38.0 } else { 44.0 };
     parent.spawn(section_card(compact)).with_children(|card| {
-        card.spawn(section_header("WORLD & CONTROLS"));
+        card.spawn(section_header("Thế giới & điều khiển"));
         card.spawn(setting_button(
-            "Time of Day",
+            "Thời gian trong ngày",
             PauseValueLabel::Time,
             values.time.clone(),
             PauseAction::CycleTime,
             row_height,
         ));
         card.spawn(setting_button(
-            "Day/Night Cycle",
+            "Chu kỳ ngày/đêm",
             PauseValueLabel::DayCycle,
             values.day_cycle.to_owned(),
             PauseAction::ToggleDayCycle,
             row_height,
         ));
         card.spawn(setting_button(
-            "Camera Sensitivity",
+            "Độ nhạy camera",
             PauseValueLabel::Sensitivity,
             values.sensitivity.clone(),
             PauseAction::CycleSensitivity,
             row_height,
         ));
         card.spawn(setting_button(
-            "Invert Y",
+            "Đảo trục Y",
             PauseValueLabel::InvertY,
             values.invert_y.to_owned(),
             PauseAction::ToggleInvertY,
@@ -910,9 +828,8 @@ fn action_button(
     action: PauseAction,
     colors: ButtonColors,
     height: f32,
-    primary: bool,
+    text_color: Color,
 ) -> impl Bundle {
-    let text_color = if primary { COLOR_ON_AMBER } else { COLOR_TEXT };
     (
         Button,
         ActivateOnPress,
@@ -924,13 +841,12 @@ fn action_button(
             height: px(height),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(14)),
+            border: UiRect::all(px(1.5)),
+            border_radius: BorderRadius::all(px(12)),
             ..default()
         },
         BackgroundColor(colors.normal),
         BorderColor::all(colors.border_normal),
-        Outline::new(px(2), px(0), Color::NONE),
         children![text_node(label, 15.5, text_color)],
     )
 }
@@ -956,28 +872,24 @@ fn setting_button(
             align_items: AlignItems::Center,
             justify_content: JustifyContent::SpaceBetween,
             padding: UiRect::horizontal(px(12)),
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(11)),
+            border: UiRect::all(px(1.5)),
+            border_radius: BorderRadius::all(px(10)),
             ..default()
         },
         BackgroundColor(colors.normal),
         BorderColor::all(colors.border_normal),
-        Outline::new(px(2), px(0), Color::NONE),
         children![
-            text_node(label, 13.0, COLOR_TEXT),
-            (
-                value_label,
-                text_node(initial_value, 13.0, COLOR_ACCENT_BRIGHT)
-            ),
+            text_node(label, 13.0, INK),
+            (value_label, text_node(initial_value, 13.0, ORANGE_DEEP)),
         ],
     )
 }
 
 fn controls_hint() -> impl Bundle {
     let hint = if cfg!(target_os = "android") {
-        "Left stick move | Right drag look | Pinch zoom"
+        "Cần trái để di chuyển | Kéo bên phải để nhìn | Chụm để thu/phóng"
     } else {
-        "WASD move | Space jump | RMB look | Wheel zoom"
+        "WASD để di chuyển | Space để nhảy | Chuột phải để nhìn | Con lăn để thu/phóng"
     };
     (
         Pickable::IGNORE,
@@ -988,25 +900,13 @@ fn controls_hint() -> impl Bundle {
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             column_gap: px(6),
-            border: UiRect::all(px(1)),
+            border: UiRect::all(px(1.5)),
             border_radius: BorderRadius::all(px(12)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.03, 0.045, 0.08, 0.52)),
-        BorderColor::all(COLOR_BORDER_SUBTLE),
-        children![
-            (
-                Pickable::IGNORE,
-                Node {
-                    width: px(3),
-                    height: px(10),
-                    border_radius: BorderRadius::MAX,
-                    ..default()
-                },
-                BackgroundColor(COLOR_ACCENT),
-            ),
-            text_node(hint, 10.0, COLOR_HINT),
-        ],
+        BackgroundColor(BEIGE),
+        BorderColor::all(INK),
+        children![text_node(hint, 11.0, MUTED)],
     )
 }
 
@@ -1023,23 +923,21 @@ pub fn update_pause_values(
             PauseValueLabel::Time => lighting.clock_label(),
             PauseValueLabel::DayCycle => {
                 if lighting.cycle_enabled() {
-                    "On".to_owned()
+                    "Bật".to_owned()
                 } else {
-                    "Off".to_owned()
+                    "Tắt".to_owned()
                 }
             }
             PauseValueLabel::ToneMapping => lighting.tone_mapping.label().to_owned(),
-            PauseValueLabel::GraphicsApi => {
-                format!("{} (restart)", graphics_api.label())
-            }
+            PauseValueLabel::GraphicsApi => graphics_api_display(&graphics_api),
             PauseValueLabel::Sensitivity => {
                 format!("{:.1}x", camera_settings.sensitivity_multiplier)
             }
             PauseValueLabel::InvertY => {
                 if camera_settings.invert_y {
-                    "On".to_owned()
+                    "Bật".to_owned()
                 } else {
-                    "Off".to_owned()
+                    "Tắt".to_owned()
                 }
             }
         };
@@ -1153,14 +1051,14 @@ mod tests {
         let values = PauseValues::read(&lighting, &camera, &graphics_api);
         assert_eq!(values.quality, lighting.quality.label());
         assert_eq!(values.time, lighting.clock_label());
-        assert_eq!(values.day_cycle, "On");
+        assert_eq!(values.day_cycle, "Bật");
         assert_eq!(values.tone_mapping, "ACES");
-        assert_eq!(values.graphics_api, "Auto (restart)");
+        assert_eq!(values.graphics_api, "Tự động (khởi động lại)");
         assert_eq!(values.sensitivity, "1.0x");
-        assert_eq!(values.invert_y, "Off");
+        assert_eq!(values.invert_y, "Tắt");
 
         lighting.day_cycle_hours_per_second = 0.0;
         let values = PauseValues::read(&lighting, &camera, &graphics_api);
-        assert_eq!(values.day_cycle, "Off");
+        assert_eq!(values.day_cycle, "Tắt");
     }
 }

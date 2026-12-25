@@ -1,23 +1,23 @@
-//! Game user interface:
+//! Game user interface and shared visual language:
 //! - HUD while [`AppState::Playing`]: top bar with menu button, current world
-//!   title and clock chip, chat box, player list, health bar and a 4-slot
+//!   title, clock and smoothed FPS readout, chat box, health bar and a 4-slot
 //!   hotbar ([`hud`]);
-//! - pause menu while [`AppState::Paused`] with Resume / Reset Character /
-//!   Leave, a world picker backed by the template registry and lighting
-//!   controls, with virtual time paused behind it ([`pause`]);
+//! - pause menu while [`AppState::Paused`] with Tiếp tục / Hồi sinh nhân
+//!   vật / Thoát ứng dụng, a world picker backed by the template registry and
+//!   lighting controls, with virtual time paused behind it ([`pause`]);
 //! - a non-interactive touch control overlay ([`touch`]).
 //!
-//! Visual language: deep-navy glass panels with warm amber accents. Surfaces
-//! use linear gradients, soft shadows, warm-tinted borders and generous radii;
-//! interactive controls add an outline glow on hover and selection. They
-//! deliberately never use `UiTransform.scale`: scaling a text-bearing node
-//! corrupts glyph rendering in Bevy 0.20.1, so press/hover feedback is
-//! colour-only.
+//! Visual language: warm paper, dark ink and the brand orange/yellow from the
+//! Home header. Surfaces are flat fills with crisp ink borders; controls change
+//! colour and border on hover/press/selection, never with glow shadows or
+//! scaling. They deliberately never use `UiTransform.scale`: scaling a
+//! text-bearing node corrupts glyph rendering in Bevy 0.20.1.
 //!
 //! Buttons are headless [`Button`] widgets from the engine's UI crate. An
 //! [`Activate`] observer updates resources and state, while visuals use
 //! picking's [`Hovered`] component and the widget's `Pressed` component,
-//! styled centrally by [`style_buttons`].
+//! styled centrally by [`style_buttons`]. All user-facing copy is Vietnamese
+//! (technical values such as FPS and graphics API names stay as-is).
 
 pub mod hud;
 pub mod pause;
@@ -42,31 +42,52 @@ use crate::{
     templates::{LoadTemplate, TemplateId},
 };
 
-/// Height of the HUD top bar in logical pixels.
-pub const TOP_BAR_HEIGHT: f32 = 46.0;
+/// Height of the HUD top bar area in logical pixels.
+pub const TOP_BAR_HEIGHT: f32 = 56.0;
 
-/// Top stop of the standard glass surface gradient.
-pub(crate) const COLOR_GLASS_TOP: Color = Color::srgba(0.11, 0.145, 0.225, 0.90);
-/// Bottom stop of the standard glass surface gradient.
-pub(crate) const COLOR_GLASS_BOTTOM: Color = Color::srgba(0.04, 0.058, 0.10, 0.94);
-/// Warm off-white used for primary text.
-pub(crate) const COLOR_TEXT: Color = Color::srgb(0.97, 0.95, 0.91);
-/// Secondary / dimmed text color.
-pub(crate) const COLOR_TEXT_DIM: Color = Color::srgba(0.82, 0.855, 0.915, 0.78);
-/// Low-emphasis hints and captions.
-pub(crate) const COLOR_TEXT_MUTED: Color = Color::srgba(0.72, 0.77, 0.86, 0.62);
-/// Subtle warm-tinted border around translucent panels.
-pub(crate) const COLOR_BORDER_SUBTLE: Color = Color::srgba(1.0, 0.92, 0.80, 0.14);
-/// Brand accent (warm amber): primary actions, badges and active markers.
-pub(crate) const COLOR_ACCENT: Color = Color::srgb(1.0, 0.63, 0.24);
-/// Lighter amber for hovered borders and emphasised labels.
-pub(crate) const COLOR_ACCENT_BRIGHT: Color = Color::srgb(1.0, 0.78, 0.44);
-/// Deeper amber for pressed states and gradient ends.
-pub(crate) const COLOR_ACCENT_DEEP: Color = Color::srgb(0.80, 0.41, 0.10);
-/// Soft amber outline glow around a hovered or selected control.
-pub(crate) const COLOR_FOCUS_GLOW: Color = Color::srgba(1.0, 0.68, 0.30, 0.34);
+// --- Shared palette ---------------------------------------------------------
+// Warm ink and paper sampled from the Home page / game-card references. All
+// light surfaces use ink or muted ink for text; bright orange is a fill, never
+// small text on paper (use `ORANGE_DEEP` there instead).
 
-/// Build a two-stop linear gradient background.
+/// Primary text and outlines on paper.
+pub(crate) const INK: Color = Color::srgb_u8(31, 26, 22);
+/// Paper surface for cards, panels and primary light backgrounds.
+pub(crate) const PAPER: Color = Color::srgb_u8(255, 253, 249);
+/// Soft cream secondary surface.
+pub(crate) const BEIGE: Color = Color::srgb_u8(243, 232, 214);
+/// Hairline divider on paper.
+pub(crate) const DIVIDER: Color = Color::srgb_u8(231, 218, 200);
+/// Brand header and primary fill (never used for small text on paper).
+pub(crate) const ORANGE: Color = Color::srgb_u8(255, 144, 3);
+pub(crate) const ORANGE_HOVER: Color = Color::srgb_u8(255, 166, 48);
+pub(crate) const ORANGE_PRESSED: Color = Color::srgb_u8(224, 120, 0);
+/// Deep orange for small accent text on paper (contrast > 5:1).
+pub(crate) const ORANGE_DEEP: Color = Color::srgb_u8(160, 60, 0);
+/// Selection / primary action fill on paper.
+pub(crate) const YELLOW: Color = Color::srgb_u8(255, 224, 78);
+pub(crate) const YELLOW_HOVER: Color = Color::srgb_u8(255, 235, 128);
+pub(crate) const YELLOW_PRESSED: Color = Color::srgb_u8(245, 206, 56);
+/// Secondary text on light paper/beige surfaces.
+pub(crate) const MUTED: Color = Color::srgb_u8(111, 95, 82);
+/// Light text on the warm ink HUD surfaces.
+pub(crate) const ON_DARK: Color = Color::srgb_u8(255, 247, 236);
+/// Softer secondary text on dark artwork/scrims.
+pub(crate) const ON_DARK_SOFT: Color = Color::srgb_u8(242, 232, 220);
+/// Offline status green (dark enough for paper/header contrast).
+pub(crate) const OFFLINE_GREEN: Color = Color::srgb_u8(30, 107, 74);
+/// Destructive text on light paper.
+pub(crate) const DANGER_TEXT: Color = Color::srgb_u8(158, 43, 28);
+/// Warm ink surface for gameplay HUD panels (translucent over the world).
+pub(crate) const HUD_SURFACE: Color = Color::srgba(0.12, 0.098, 0.085, 0.90);
+/// Slightly softer warm ink surface for nested HUD groups.
+pub(crate) const HUD_SURFACE_SOFT: Color = Color::srgba(0.16, 0.13, 0.11, 0.82);
+/// Subtle warm border around ink HUD panels.
+pub(crate) const HUD_BORDER: Color = Color::srgba(1.0, 0.92, 0.80, 0.24);
+/// Secondary HUD text on ink surfaces.
+pub(crate) const HUD_TEXT_DIM: Color = Color::srgb_u8(214, 198, 178);
+
+/// Build a two-stop linear gradient background (used for the hero text scrim).
 pub(crate) fn linear_gradient(angle: f32, start: Color, end: Color) -> BackgroundGradient {
     BackgroundGradient::from(LinearGradient::new(
         angle,
@@ -77,33 +98,14 @@ pub(crate) fn linear_gradient(angle: f32, start: Color, end: Color) -> Backgroun
     ))
 }
 
-/// Standard deep-navy glass surface (top-lit slate fading to deep navy).
-pub(crate) fn glass_gradient() -> BackgroundGradient {
-    linear_gradient(
-        LinearGradient::TO_BOTTOM,
-        COLOR_GLASS_TOP,
-        COLOR_GLASS_BOTTOM,
-    )
-}
-
-/// Warm amber accent gradient for brand marks and decorative highlights.
-pub(crate) fn amber_gradient() -> BackgroundGradient {
-    linear_gradient(
-        LinearGradient::TO_BOTTOM_RIGHT,
-        Color::srgb(1.0, 0.78, 0.42),
-        Color::srgb(0.90, 0.45, 0.11),
-    )
-}
-
-/// Soft dark drop shadow used under floating glass surfaces.
-pub(crate) fn surface_shadow(alpha: f32, y: f32, blur: f32) -> BoxShadow {
-    BoxShadow::new(
-        Color::srgba(0.0, 0.0, 0.0, alpha),
-        px(0),
-        px(y),
-        px(0),
-        px(blur),
-    )
+/// Display label for the graphics API preference in Vietnamese.
+pub(crate) fn graphics_api_display(setting: &crate::GraphicsApiSetting) -> String {
+    let name = match setting.preference {
+        None => "Tự động",
+        Some(crate::GraphicsApi::Vulkan) => "Vulkan",
+        Some(crate::GraphicsApi::OpenGlEs) => "OpenGL ES",
+    };
+    format!("{name} (khởi động lại)")
 }
 
 /// Bundle of text components for labels that never intercept pointer picking.
@@ -121,14 +123,6 @@ pub(crate) fn text_node(
         TextColor(color),
         Pickable::IGNORE,
     )
-}
-
-/// Soft drop shadow that keeps HUD text readable over bright skies.
-pub(crate) fn text_shadow() -> TextShadow {
-    TextShadow {
-        offset: Vec2::new(0.0, 1.0),
-        color: Color::srgba(0.0, 0.0, 0.0, 0.55),
-    }
 }
 
 /// Maximum number of lines kept in the chat history.
@@ -165,15 +159,21 @@ pub struct ChatLog {
 impl Default for ChatLog {
     fn default() -> Self {
         let mut log = Self::new(CHAT_HISTORY);
-        log.push("System", "Welcome to StudLume!");
+        log.push("Hệ thống", "Chào mừng đến với StudLume!");
         if cfg!(target_os = "android") {
-            log.push("Tips", "Left stick: move | Right drag: look | JUMP: jump");
+            log.push(
+                "Mẹo",
+                "Cần trái để di chuyển, kéo bên phải để nhìn, nút Nhảy để nhảy.",
+            );
         } else {
-            log.push("Tips", "WASD: move | Space: jump | Hold RMB: look");
+            log.push(
+                "Mẹo",
+                "WASD để di chuyển, Space để nhảy, giữ chuột phải để nhìn.",
+            );
         }
         log.push(
-            "Tips",
-            "Open the menu (top-left or Esc) for worlds and settings.",
+            "Mẹo",
+            "Mở menu ở góc trên bên trái hoặc nhấn Esc để đổi thế giới và cài đặt.",
         );
         log
     }
@@ -216,14 +216,14 @@ impl ChatLog {
     }
 }
 
-/// Color of the author name in the chat box.
+/// Color of the author name in the chat box (all readable on ink panels).
 pub fn chat_author_color(author: &str) -> Color {
     match author {
-        "You" => Color::srgb(1.0, 0.76, 0.38),
-        "Tips" => Color::srgb(0.56, 0.80, 1.0),
-        "Checkpoint" | "Obby" => Color::srgb(0.42, 0.88, 0.62),
-        "System" => Color::srgb(0.98, 0.88, 0.62),
-        _ => Color::srgb(0.78, 0.83, 0.93),
+        "Bạn" => Color::srgb_u8(255, 224, 78),
+        "Mẹo" => Color::srgb_u8(156, 203, 255),
+        "Cột mốc" | "Obby" => Color::srgb_u8(143, 224, 178),
+        "Hệ thống" => Color::srgb_u8(255, 217, 138),
+        _ => ON_DARK,
     }
 }
 
@@ -241,20 +241,20 @@ pub struct HotbarItem {
 /// Default hotbar tools.
 pub const HOTBAR_ITEMS: [HotbarItem; HOTBAR_SLOT_COUNT] = [
     HotbarItem {
-        name: "Sword",
-        color: Color::srgb(0.78, 0.84, 0.93),
+        name: "Kiếm",
+        color: Color::srgb_u8(199, 214, 237),
     },
     HotbarItem {
-        name: "Block",
-        color: Color::srgb(0.88, 0.36, 0.28),
+        name: "Khối",
+        color: Color::srgb_u8(224, 92, 71),
     },
     HotbarItem {
-        name: "Ball",
-        color: Color::srgb(0.97, 0.77, 0.22),
+        name: "Bóng",
+        color: Color::srgb_u8(247, 196, 56),
     },
     HotbarItem {
-        name: "Flag",
-        color: Color::srgb(0.3, 0.8, 0.45),
+        name: "Cờ",
+        color: Color::srgb_u8(77, 204, 115),
     },
 ];
 
@@ -312,7 +312,7 @@ impl ButtonColors {
         }
     }
 
-    /// Colors for a button with an extra "selected" look (hotbar slots).
+    /// Colors for a button with an extra "selected" look.
     #[allow(clippy::too_many_arguments)]
     pub const fn selectable(
         normal: Color,
@@ -337,7 +337,7 @@ impl ButtonColors {
     }
 }
 
-/// Marker inserted on the currently selected hotbar slot button.
+/// Marker inserted on the currently selected button (hotbar slots, tabs, ...).
 #[derive(Component, Debug)]
 pub struct ButtonSelected;
 
@@ -496,7 +496,7 @@ fn on_pause_action(
         }
         PauseAction::ResetCharacter => {
             respawn_requests.write(RespawnPlayer);
-            chat.push("System", "Character reset.");
+            chat.push("Hệ thống", "Đã hồi sinh nhân vật.");
             next_state.set(AppState::Playing);
         }
         PauseAction::LoadTemplate(id) => {
@@ -523,8 +523,8 @@ fn on_pause_action(
             graphics_api.preference = crate::cycle_graphics_preference(graphics_api.preference);
             crate::save_graphics_api(graphics_api.preference);
             chat.push(
-                "System",
-                format!("Graphics API: {} (restart to apply)", graphics_api.label()),
+                "Hệ thống",
+                format!("API đồ họa: {}.", graphics_api_display(&graphics_api)),
             );
         }
         PauseAction::CycleSensitivity => {
@@ -555,10 +555,12 @@ fn on_hotbar_slot_activate(
 }
 
 /// Apply [`ButtonColors`] whenever a button's hover, pressed or selected state
-/// changes. `Hovered` always exists on our buttons, so `Ref::is_changed`
-/// catches hover transitions and the insertion of `Pressed` / `ButtonSelected`;
-/// removals are reported through `RemovedComponents` because change detection
-/// does not report them (same pattern as the engine's `ui_texture_slice` example).
+/// changes. Feedback is colour and border only: no scaling (text-bearing
+/// nodes corrupt glyphs on Bevy 0.20.1) and no glow outline. `Hovered` always
+/// exists on our buttons, so `Ref::is_changed` catches hover transitions and
+/// the insertion of `Pressed` / `ButtonSelected`; removals are reported
+/// through `RemovedComponents` because change detection does not report them
+/// (same pattern as the engine's `ui_texture_slice` example).
 #[allow(clippy::type_complexity)]
 fn style_buttons(
     mut buttons: Query<
@@ -570,7 +572,6 @@ fn style_buttons(
             Option<Ref<ButtonSelected>>,
             &mut BackgroundColor,
             &mut BorderColor,
-            Option<&mut Outline>,
         ),
         With<Button>,
     >,
@@ -580,9 +581,7 @@ fn style_buttons(
     let just_unpressed: HashSet<Entity> = removed_pressed.read().collect();
     let just_unselected: HashSet<Entity> = removed_selected.read().collect();
 
-    for (entity, colors, hovered, pressed, selected, mut background, mut border, outline) in
-        &mut buttons
-    {
+    for (entity, colors, hovered, pressed, selected, mut background, mut border) in &mut buttons {
         let changed = hovered.is_changed()
             || pressed.as_ref().is_some_and(Ref::is_changed)
             || selected.as_ref().is_some_and(Ref::is_changed)
@@ -615,24 +614,6 @@ fn style_buttons(
         if border.top != new_border {
             *border = BorderColor::all(new_border);
         }
-
-        // No `UiTransform.scale` here: these buttons carry text and icon
-        // children, and scaling the parent corrupts their glyph rendering
-        // on Bevy 0.20.1. Colour, border and the outline below are the
-        // whole press/hover/selected feedback.
-
-        // Hovered and selected controls get a soft amber outline glow. Buttons
-        // without an `Outline` (older screens) keep their plain state colors.
-        if let Some(mut outline) = outline {
-            let glow = if !is_pressed && (is_selected || is_hovered) {
-                COLOR_FOCUS_GLOW
-            } else {
-                Color::NONE
-            };
-            if outline.color != glow {
-                outline.color = glow;
-            }
-        }
     }
 }
 
@@ -664,46 +645,61 @@ mod tests {
         let mut log = ChatLog::new(5);
         assert!(log.is_empty());
         assert!(log.recent(5).is_empty());
-        log.push("System", "hello");
+        log.push("Hệ thống", "hello");
         assert_eq!(log.recent(5).len(), 1);
         assert_eq!(log.recent(5)[0].text, "hello");
     }
 
     #[test]
-    fn default_chat_log_has_welcome_messages() {
+    fn default_chat_log_has_vietnamese_welcome_messages() {
         let log = ChatLog::default();
         assert_eq!(log.capacity(), CHAT_HISTORY);
         assert!(!log.is_empty());
         assert!(
             log.recent(CHAT_HISTORY)
                 .iter()
-                .any(|l| l.author == "System")
+                .any(|l| l.author == "Hệ thống" && l.text.contains("StudLume"))
         );
+        assert!(log.recent(CHAT_HISTORY).iter().any(|l| l.author == "Mẹo"));
     }
 
     #[test]
     fn hotbar_selection_stays_in_range() {
         let mut selection = HotbarSelection::default();
         assert_eq!(selection.0, 0);
-        assert_eq!(selection.selected_item().name, "Sword");
+        assert_eq!(selection.selected_item().name, "Kiếm");
         selection.select(2);
-        assert_eq!(selection.selected_item().name, "Ball");
+        assert_eq!(selection.selected_item().name, "Bóng");
         selection.select(99);
         assert_eq!(selection.0, 2);
         selection.select(3);
-        assert_eq!(selection.selected_item().name, "Flag");
+        assert_eq!(selection.selected_item().name, "Cờ");
     }
 
     #[test]
-    fn hotbar_items_are_ascii_and_distinct() {
+    fn hotbar_items_are_distinct_vietnamese_labels() {
         assert_eq!(HOTBAR_ITEMS.len(), HOTBAR_SLOT_COUNT);
         for (i, item) in HOTBAR_ITEMS.iter().enumerate() {
-            assert!(item.name.is_ascii());
             assert!(!item.name.is_empty());
+            assert!(!item.name.is_ascii());
             for other in &HOTBAR_ITEMS[i + 1..] {
                 assert_ne!(item.name, other.name);
             }
         }
+    }
+
+    #[test]
+    fn graphics_api_display_is_vietnamese_and_notes_restart() {
+        let auto = crate::GraphicsApiSetting { preference: None };
+        let vulkan = crate::GraphicsApiSetting {
+            preference: Some(crate::GraphicsApi::Vulkan),
+        };
+        let gles = crate::GraphicsApiSetting {
+            preference: Some(crate::GraphicsApi::OpenGlEs),
+        };
+        assert_eq!(graphics_api_display(&auto), "Tự động (khởi động lại)");
+        assert_eq!(graphics_api_display(&vulkan), "Vulkan (khởi động lại)");
+        assert_eq!(graphics_api_display(&gles), "OpenGL ES (khởi động lại)");
     }
 
     #[test]
@@ -729,7 +725,6 @@ mod tests {
                 BackgroundColor(normal),
                 BorderColor::all(Color::BLACK),
                 UiTransform::default(),
-                Outline::new(px(2), px(1), Color::NONE),
             ))
             .id();
 
@@ -745,8 +740,8 @@ mod tests {
             normal
         );
 
-        // Hover and press still restyle the button, but the node (and with
-        // it the text child) must never be scaled.
+        // Hover and press still restyle the button (border included), but the
+        // node (and with it the text child) must never be scaled.
         world
             .entity_mut(button)
             .insert(Hovered(true))
@@ -759,24 +754,31 @@ mod tests {
             pressed_color
         );
         assert_eq!(
+            world.get::<BorderColor>(button).expect("border").top,
+            Color::srgb(0.50, 0.50, 0.50)
+        );
+        assert_eq!(
             world.get::<UiTransform>(button).expect("transform").scale,
             Vec2::ONE
         );
     }
 
     #[test]
-    fn gradient_surfaces_span_top_to_bottom() {
+    fn linear_gradient_has_two_stops() {
         use bevy::ui::Gradient;
 
-        for gradient in [glass_gradient(), amber_gradient()] {
-            assert_eq!(gradient.0.len(), 1);
-            let Gradient::Linear(linear) = &gradient.0[0] else {
-                panic!("expected a linear gradient");
-            };
-            assert_eq!(linear.stops.len(), 2);
-            assert_eq!(linear.stops[0].point, percent(0.0));
-            assert_eq!(linear.stops[1].point, percent(100.0));
-            assert_ne!(linear.stops[0].color, linear.stops[1].color);
-        }
+        let gradient = linear_gradient(
+            LinearGradient::TO_BOTTOM,
+            Color::srgba(0.0, 0.0, 0.0, 0.0),
+            Color::srgba(0.06, 0.04, 0.02, 0.9),
+        );
+        assert_eq!(gradient.0.len(), 1);
+        let Gradient::Linear(linear) = &gradient.0[0] else {
+            panic!("expected a linear gradient");
+        };
+        assert_eq!(linear.stops.len(), 2);
+        assert_eq!(linear.stops[0].point, percent(0.0));
+        assert_eq!(linear.stops[1].point, percent(100.0));
+        assert_ne!(linear.stops[0].color, linear.stops[1].color);
     }
 }

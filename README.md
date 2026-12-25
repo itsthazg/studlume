@@ -37,8 +37,8 @@ their sources and licenses in [`docs/ASSETS.md`](docs/ASSETS.md).
     at 1024 px with 1/1/2 cascades over 30/40/56 m (Low/Medium/High).
 - **Home page**: a Roblox-inspired Home between the splash/loading screens and
   gameplay (`Boot -> Loading -> Home -> Playing`; benchmark launches skip
-  Home). It has an orange header with the splash wordmark, an offline status
-  pill, avatar and subtle confetti, a cream body with a left rail (`Trang chủ`
+  Home). It has an orange header with the splash wordmark, a plain offline
+  status and avatar, a cream body with a left rail (`Trang chủ`
   / `Khám phá` / `Hồ sơ`), a full-bleed featured world hero with `Chơi ngay`
   and selectable Baseplate/Forest/Obby cards, a Discover page with a real
   focusable search field that live-filters the world cards, and a local
@@ -49,12 +49,15 @@ their sources and licenses in [`docs/ASSETS.md`](docs/ASSETS.md).
   all buttons use the engine's `Button`/`ActivateOnPress`/`Hovered` widget
   patterns and the shared `style_buttons` treatment, with colour/border
   press feedback only (text-bearing nodes are never scaled).
-- **In-game UI**: deep-navy glass panels with warm amber accents, a top bar with
-  menu button, world title, player count, clock and smoothed 4 Hz FPS chip,
-  a recent-lines chat box, a bottom dock with health bar and 4-slot hotbar,
-  a non-interactive touch joystick/JUMP overlay, and a tabbed pause menu
-  (**Play** / **Worlds** / **Settings**) with Resume / Reset Character /
-  Leave, a world picker and graphics/world/control settings. The pause menu
+- **In-game UI**: one warm paper-&-ink look shared with Home — flat paper
+  pause panel with ink borders, translucent ink HUD panels, brand orange and
+  selection yellow accents, no gradients, glows or drop shadows. It has a top
+  bar with menu button, world title, player count, clock and smoothed 4 Hz FPS
+  chip, a recent-lines chat box, a bottom dock with health bar and 4-slot
+  hotbar, a non-interactive touch joystick/Nhảy overlay, and a tabbed pause
+  menu (**Chơi** / **Thế giới** / **Cài đặt**) with Tiếp tục / Hồi sinh nhân
+  vật / Thoát ứng dụng, a world picker and graphics/world/control settings.
+  The pause menu
   balances its settings columns on short landscape screens and animates a
   panel slide and tab slide.
 - **Three templates** loaded at runtime from the pause menu:
@@ -69,12 +72,12 @@ their sources and licenses in [`docs/ASSETS.md`](docs/ASSETS.md).
 | Action | Touch (Android) | Keyboard / mouse (desktop) |
 | --- | --- | --- |
 | Move | Left virtual joystick (dynamic, left 45%) | `WASD` / arrow keys |
-| Jump | `JUMP` button (bottom-right) | `Space` |
+| Jump | `Nhảy` button (bottom-right) | `Space` |
 | Look | Drag on the right side | Hold right mouse button + drag |
 | Zoom | Two-finger pinch on the right side | Mouse wheel |
 | Hotbar | Tap a slot | `1`–`4` (top row or numpad) |
 | Pause menu | Top-left menu button | `Esc` |
-| Switch world | Pause menu → **Worlds** tab | Pause menu → **Worlds** tab |
+| Switch world | Pause menu → **Thế giới** tab | Pause menu → **Thế giới** tab |
 | Home tabs / world / search | Tap sidebar tabs and world cards; tap **Chơi ngay** to play | Click sidebar tabs and world cards; type in the Discover search field |
 
 In the Obby, falling below the course respawns you at the last checkpoint
@@ -181,9 +184,9 @@ frame presents. Timings and splash layout live in `BootConfig` and
 
 Home follows the supplied launcher-style layout: an orange header (`#FF9003`)
 with rounded bottom corners carrying the reused `splash_text.png` wordmark,
-an offline status pill, circular avatar and subtle confetti, above a cream
-body (`#FFFDF9`) with a left navigation rail (`Trang chủ` / `Khám phá` /
-`Hồ sơ`) and chunky ink-outlined cards. `Trang chủ` shows a full-bleed
+a plain offline status and circular avatar, above a cream body (`#FFFDF9`)
+with a left navigation rail (`Trang chủ` / `Khám phá` / `Hồ sơ`) and flat
+ink-outlined paper cards (paper-&-ink redesign; no confetti or drop shadows). `Trang chủ` shows a full-bleed
 featured hero (cover-cropped world artwork, dark bottom scrim, category,
 tagline, description and `Chơi ngay`) alongside three selectable world
 cards. `Khám phá` has a real focusable search field (`TextInput` +

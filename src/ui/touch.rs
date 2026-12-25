@@ -1,21 +1,20 @@
-//! Visual touch-control overlay: joystick base + knob and the JUMP button.
+//! Visual touch-control overlay: joystick base + knob and the Nhảy button.
 //!
 //! Purely a view of [`TouchControls`]; it never handles pointer picking
 //! (`Pickable::IGNORE` everywhere) so it cannot block HUD buttons. The overlay
 //! is shown only while playing and only when [`TouchControls::visible`] is set
 //! (true by default on Android, and on other platforms after any touch).
 //!
-//! Styling matches the HUD's deep-navy glass + warm amber palette: a
-//! translucent navy joystick well with an amber halo, an amber-gradient knob
-//! and a warm glass JUMP trigger that lights up while held.
+//! Styling matches the HUD's warm ink language: a translucent ink joystick
+//! well with a cream hairline, a flat brand-orange knob, and an ink Nhảy
+//! trigger that fills orange while held. Held feedback is colour only —
+//! never `UiTransform.scale` on a text-bearing node.
 
 use bevy::{picking::Pickable, prelude::*};
 
 use crate::{AppState, input::touch::TouchControls};
 
-use super::{
-    COLOR_ACCENT, COLOR_GLASS_BOTTOM, COLOR_TEXT, amber_gradient, linear_gradient, text_shadow,
-};
+use super::{INK, ON_DARK, ORANGE};
 
 /// Root of the full-screen, non-interactive touch controls overlay.
 #[derive(Component, Debug)]
@@ -30,8 +29,10 @@ pub(super) struct TouchJoystickKnob;
 #[derive(Component, Debug)]
 pub(super) struct TouchJumpButton;
 
-const JUMP_BUTTON_IDLE: Color = Color::srgba(0.07, 0.10, 0.16, 0.58);
-const JUMP_BUTTON_HELD: Color = Color::srgba(0.90, 0.49, 0.13, 0.82);
+const JUMP_BUTTON_IDLE: Color = Color::srgba(0.12, 0.10, 0.09, 0.65);
+const JUMP_BUTTON_HELD: Color = Color::srgba(1.0, 0.565, 0.012, 0.92);
+/// Translucent ink well behind the joystick knob.
+const JOYSTICK_WELL: Color = Color::srgba(0.12, 0.10, 0.09, 0.50);
 
 fn circle_node() -> Node {
     Node {
@@ -60,14 +61,8 @@ pub(super) fn spawn_touch_overlay(mut commands: Commands) {
                 TouchJoystickBase,
                 Pickable::IGNORE,
                 circle_node(),
-                BackgroundColor(COLOR_GLASS_BOTTOM),
-                linear_gradient(
-                    LinearGradient::TO_BOTTOM_RIGHT,
-                    Color::srgba(0.16, 0.20, 0.30, 0.56),
-                    Color::srgba(0.035, 0.05, 0.09, 0.50),
-                ),
-                BorderColor::all(Color::srgba(1.0, 0.70, 0.32, 0.46)),
-                Outline::new(px(4), px(4), Color::srgba(1.0, 0.70, 0.32, 0.10)),
+                BackgroundColor(JOYSTICK_WELL),
+                BorderColor::all(Color::srgba(1.0, 0.97, 0.92, 0.55)),
             ),
             (
                 Name::new("Touch Joystick Knob"),
@@ -79,27 +74,31 @@ pub(super) fn spawn_touch_overlay(mut commands: Commands) {
                     border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                amber_gradient(),
-                BorderColor::all(Color::srgba(1.0, 0.93, 0.80, 0.72)),
-                Outline::new(px(2), px(1), Color::srgba(0.0, 0.0, 0.0, 0.24)),
+                BackgroundColor(ORANGE),
+                BorderColor::all(INK),
             ),
             (
                 Name::new("Touch Jump Button"),
                 TouchJumpButton,
                 Pickable::IGNORE,
-                circle_node(),
+                Node {
+                    position_type: PositionType::Absolute,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    border_radius: BorderRadius::MAX,
+                    border: UiRect::all(px(2)),
+                    ..default()
+                },
                 BackgroundColor(JUMP_BUTTON_IDLE),
-                BorderColor::all(COLOR_ACCENT),
-                Outline::new(px(5), px(5), Color::srgba(1.0, 0.64, 0.26, 0.12)),
+                BorderColor::all(Color::srgba(1.0, 0.97, 0.92, 0.70)),
                 children![(
-                    Text::new("JUMP"),
+                    Text::new("Nhảy"),
                     Pickable::IGNORE,
                     TextFont {
-                        font_size: FontSize::Px(13.0),
+                        font_size: FontSize::Px(15.0),
                         ..default()
                     },
-                    TextColor(COLOR_TEXT),
-                    text_shadow(),
+                    TextColor(ON_DARK),
                 )],
             ),
         ],
@@ -192,7 +191,7 @@ pub(super) fn update_touch_overlay(
         if background.0 != color {
             background.0 = color;
         }
-        // The button carries the "JUMP" label, so held feedback is the
+        // The button carries the "Nhảy" label, so held feedback is the
         // colour change only — never a `UiTransform.scale`, which corrupts
         // text rendering on Bevy 0.20.1.
     }
